@@ -1,0 +1,112 @@
+// lib/claims.ts — REST service. Contract (assumed): docs/claims-api-contract.md
+import { fetchWithAuth } from './auth';
+import { supabase } from './supabase';
+import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, type ClaimType } from './claims.config';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+
+// Attachment payload we send when creating (our own upload to Storage).
+export interface ClaimAttachment {
+  fieldKey: 'photos' | 'other_files';
+  fileName: string;
+  contentType: string;
+  size: number;
+  storagePath: string;
+  uploadedAt: string;
+}
+
+// Shape returned by the existing backend (GET /claims).
+export interface Claim {
+  id: string;
+  number: string;
+  type: ClaimType;
+  status: string;
+  lossDate: string | null;
+  registration: string | null;
+  location: string | null;
+  reporterName: string;
+  reporterEmail: string;
+  form: Record<string, string | boolean | null>;
+  attachments: { id: string; name: string; sizeLabel: string; mimeType: string; url: string; isPhoto: boolean }[];
+  events: { id: string; status: string; title: string; note: string; internal: boolean; createdAt: string }[];
+  airline: { id: string; name: string; code: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+async function fail(response: Response, fallback: string): Promise<never> {
+  const error = await response.json().catch(() => ({}));
+  throw new Error(error.message || fallback);
+}
+
+export const claimsService = {
+  /** Backend scopes the result: airline users get only their airline; SUPER_ADMIN gets all. Follows server paging. */
+  async getAll(): Promise<Claim[]> {
+    const all: Claim[] = [];
+    let page = 1;
+    let totalPages = 1;
+    do {
+      // ponytail: assumes the backend accepts ?page=&pageSize= (response echoes both); if ignored, totalPages stays 1.
+      const response = await fetchWithAuth(`${API_URL}/claims?page=${page}&pageSize=100`);
+      if (!response.ok) await fail(response, 'Failed to fetch claims');
+      const body = await response.json();
+      all.push(...(body.data as Claim[]));
+      totalPages = body.totalPages ?? 1;
+      page++;
+    } while (page <= totalPages);
+    // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
+    return all.map((c) => ({ ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type }));
+  },
+
+  // ponytail: reads from the (server-scoped) list; swap for GET /claims/:id once that endpoint is confirmed.
+  async getById(id: string): Promise<Claim | null> {
+    return (await this.getAll()).find((c) => c.id === id) ?? null;
+  },
+
+  // NOT CONNECTED: create/uploadAttachments are not called while CLAIMS_SUBMIT_ENABLED is false,
+  // and their payload format is a placeholder, not the existing backend's format.
+  /** `idempotencyKey` must be reused on retry so the server never creates two claims. */
+  async create(
+    payload: { type: ClaimType; data: Record<string, string | number>; attachments: ClaimAttachment[] },
+    idempotencyKey: string,
+  ): Promise<Claim> {
+    const response = await fetchWithAuth(`${API_URL}/claims`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) await fail(response, 'Failed to submit claim');
+    return (await response.json()).data;
+  },
+
+  /**
+   * Uploads files at submit time. Paths are deterministic per (requestId, field, index) and upsert,
+   * so a retry overwrites instead of duplicating. If an upload fails midway, files already uploaded
+   * in this call are removed (no orphans).
+   */
+  async uploadAttachments(
+    files: Record<'photos' | 'other_files', File[]>,
+    requestId: string,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<ClaimAttachment[]> {
+    const jobs = (Object.entries(files) as ['photos' | 'other_files', File[]][]).flatMap(([fieldKey, list]) =>
+      list.map((file, i) => ({ fieldKey, file, path: `${requestId}/${fieldKey}/${i}-${file.name.replace(/[^\w.-]/g, '_')}` })),
+    );
+    const uploaded: string[] = [];
+    const result: ClaimAttachment[] = [];
+    onProgress?.(0, jobs.length);
+    try {
+      for (const { fieldKey, file, path } of jobs) {
+        const { error } = await supabase.storage.from(CLAIM_ATTACHMENTS_BUCKET).upload(path, file, { upsert: true, contentType: file.type || undefined });
+        if (error) throw new Error(`Failed to upload ${file.name}: ${error.message}`);
+        uploaded.push(path);
+        result.push({ fieldKey, fileName: file.name, contentType: file.type, size: file.size, storagePath: path, uploadedAt: new Date().toISOString() });
+        onProgress?.(uploaded.length, jobs.length);
+      }
+    } catch (err) {
+      if (uploaded.length) await supabase.storage.from(CLAIM_ATTACHMENTS_BUCKET).remove(uploaded);
+      throw err;
+    }
+    return result;
+  },
+};
