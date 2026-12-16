@@ -39,6 +39,9 @@ async function fail(response: Response, fallback: string): Promise<never> {
   throw new Error(error.message || fallback);
 }
 
+// Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
+const normalize = (c: Claim): Claim => ({ ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type });
+
 export const claimsService = {
   /** Backend scopes the result: airline users get only their airline; SUPER_ADMIN gets all. Follows server paging. */
   async getAll(): Promise<Claim[]> {
@@ -54,13 +57,28 @@ export const claimsService = {
       totalPages = body.totalPages ?? 1;
       page++;
     } while (page <= totalPages);
-    // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
-    return all.map((c) => ({ ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type }));
+    return all.map(normalize);
   },
 
-  // ponytail: reads from the (server-scoped) list; swap for GET /claims/:id once that endpoint is confirmed.
+  /** Server-scoped: a claim of another airline comes back as 403/404, which we treat as "not found". */
   async getById(id: string): Promise<Claim | null> {
-    return (await this.getAll()).find((c) => c.id === id) ?? null;
+    const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}`);
+    if (response.status === 404 || response.status === 403) return null;
+    if (!response.ok) await fail(response, 'Failed to fetch claim');
+    return normalize((await response.json()).data);
+  },
+
+  /**
+   * ARTS only (backend returns 403 otherwise). Creates a timeline event; when `internal` is true the
+   * backend hides that event (and its note) from airline users. Returns the updated claim.
+   */
+  async updateStatus(id: string, body: { status: string; note?: string | null; internal: boolean }): Promise<Claim> {
+    const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) await fail(response, 'Failed to update claim status');
+    return normalize((await response.json()).data);
   },
 
   // NOT CONNECTED: create/uploadAttachments are not called while CLAIMS_SUBMIT_ENABLED is false,

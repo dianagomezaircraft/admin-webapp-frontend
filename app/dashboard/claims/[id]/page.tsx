@@ -1,15 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Loader2, Paperclip } from 'lucide-react';
+import { ArrowLeft, Loader2, Lock, Paperclip } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { Label } from '@/components/ui/Label';
+import { Textarea } from '@/components/ui/Textarea';
 import { claimsService, type Claim } from '@/lib/claims';
 import { authService } from '@/lib/auth';
-import { canViewAllClaims } from '@/lib/claims.logic';
+import { buildStatusUpdate, canChangeClaimStatus, INTERNAL_NOTE_MAX, visibleEvents } from '@/lib/claims.logic';
 import { CLAIM_DETAIL_FIELDS, CLAIM_STATUSES, CLAIM_TYPES } from '@/lib/claims.config';
 
 const statusLabel = (id: string) =>
@@ -22,18 +24,46 @@ export default function ClaimDetailPage() {
   const [claim, setClaim] = useState<Claim | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [canViewAll, setCanViewAll] = useState(false);
+  const [user, setUser] = useState<ReturnType<typeof authService.getUser>>(null);
+  const [newStatus, setNewStatus] = useState('');
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [statusSaved, setStatusSaved] = useState(false);
 
   useEffect(() => {
     claimsService
       .getById(id)
       .then((c) => {
-        setCanViewAll(canViewAllClaims(authService.getUser()));
+        setUser(authService.getUser());
         setClaim(c);
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load claim'))
       .finally(() => setLoading(false));
   }, [id]);
+
+  const saveStatus = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!claim || saving) return;
+    setStatusSaved(false);
+    const update = buildStatusUpdate(claim.status, newStatus, note);
+    if (!update.ok) {
+      setStatusError(update.error);
+      return;
+    }
+    setSaving(true);
+    setStatusError(null);
+    try {
+      setClaim(await claimsService.updateStatus(claim.id, update.body));
+      setNewStatus('');
+      setNote('');
+      setStatusSaved(true);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Failed to update claim status');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -73,8 +103,8 @@ export default function ClaimDetailPage() {
     ...CLAIM_DETAIL_FIELDS.map((f) => ({ label: f.label, value: show(claim.form?.[f.key]) })),
   ].filter((r) => r.value !== null && r.value !== undefined && r.value !== '');
 
-  // Internal notes are for ARTS only; the backend should also filter them for airline users.
-  const events = claim.events.filter((e) => canViewAll || !e.internal);
+  // Internal notes are for ARTS only; the backend also strips them for airline users.
+  const events = visibleEvents(claim.events, user);
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -120,6 +150,58 @@ export default function ClaimDetailPage() {
           )}
         </CardContent>
       </Card>
+
+      {canChangeClaimStatus(user) && (
+        <Card>
+          <CardHeader><CardTitle>Change status</CardTitle></CardHeader>
+          <CardContent>
+            <form onSubmit={saveStatus} className="space-y-4">
+              <div>
+                <Label htmlFor="new-status">New status</Label>
+                <select
+                  id="new-status"
+                  className="w-full sm:w-64 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  value={newStatus}
+                  disabled={saving}
+                  onChange={(e) => { setNewStatus(e.target.value); setStatusError(null); setStatusSaved(false); }}
+                >
+                  <option value="">Select a status…</option>
+                  {CLAIM_STATUSES.filter((s) => s.id !== claim.status).map((s) => (
+                    <option key={s.id} value={s.id}>{s.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="rounded-md border border-yellow-300 bg-yellow-50 p-4">
+                <Label htmlFor="internal-note" className="flex items-center gap-1.5">
+                  <Lock className="w-4 h-4 text-yellow-700" /> Internal note <span className="font-normal text-gray-500">(optional)</span>
+                </Label>
+                <Textarea
+                  id="internal-note"
+                  className="bg-white"
+                  value={note}
+                  maxLength={INTERNAL_NOTE_MAX}
+                  disabled={saving}
+                  placeholder="Only visible to ARTS"
+                  onChange={(e) => { setNote(e.target.value); setStatusSaved(false); }}
+                />
+                <p className="mt-1 text-xs text-yellow-800">
+                  Never shown to the client: not in the app and not in their claim queries.
+                  {note.trim() && ' This status change will only appear in the ARTS history.'}
+                </p>
+              </div>
+
+              {statusError && <p className="text-sm text-red-600">{statusError}</p>}
+              {statusSaved && <p className="text-sm text-green-700">Status updated.</p>}
+
+              <Button type="submit" disabled={saving || !newStatus} className="inline-flex items-center disabled:opacity-50 disabled:cursor-not-allowed">
+                {saving && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+                Save status
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader><CardTitle>History</CardTitle></CardHeader>

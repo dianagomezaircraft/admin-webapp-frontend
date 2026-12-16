@@ -113,3 +113,28 @@ export const canViewAllClaims = (user: ClaimUser) => !!user?.role && CLAIMS_VIEW
 /** UI-side mirror of the backend rule (the backend is the real enforcement). */
 export const canAccessClaim = (user: ClaimUser, claim: { airlineId: string }) =>
   canViewAllClaims(user) || (!!user?.airlineId && user.airlineId === claim.airlineId);
+
+/** Only ARTS (backend: SUPER_ADMIN) may change a claim's status. */
+export const canChangeClaimStatus = canViewAllClaims;
+
+/**
+ * Internal events are for ARTS only. The backend must already strip them for airline users;
+ * this is a second guard so the UI never renders one even if the API sent it.
+ */
+export const visibleEvents = <E extends { internal: boolean }>(events: E[], user: ClaimUser): E[] =>
+  canViewAllClaims(user) ? events : events.filter((e) => !e.internal);
+
+export const INTERNAL_NOTE_MAX = 2000;
+
+/**
+ * Builds the PATCH /claims/:id/status body. The note typed here is always internal: it is never
+ * shown to the client. Without a note, the status change is a normal (client-visible) event.
+ */
+export function buildStatusUpdate(currentStatus: string, status: string, note: string):
+  { ok: true; body: { status: string; note: string | null; internal: boolean } } | { ok: false; error: string } {
+  if (!status) return { ok: false, error: 'Select a status' };
+  if (status === currentStatus) return { ok: false, error: 'Select a status different from the current one' };
+  const trimmed = note.trim();
+  if (trimmed.length > INTERNAL_NOTE_MAX) return { ok: false, error: `Internal note must be ${INTERNAL_NOTE_MAX} characters or fewer` };
+  return { ok: true, body: { status, note: trimmed || null, internal: !!trimmed } };
+}

@@ -28,6 +28,14 @@ Server must:
 - Generate `claimNumber` = `<airline.code>-<TYPE_ABBR[type]>-<seq 4 digits zero-padded>` with an **atomic counter per (airline, type)** (DB transaction / `UPDATE ... RETURNING`, or sequence row with unique constraint). Abbreviations are PENDING ARTS (`CLAIM_TYPE_ABBR`).
 - Response `201 { success: true, data: Claim }`.
 
+### `GET /claims/:id`
+Used by the claim detail page. Same scoping as the list; 403/404 are shown as "Claim not found".
+
+### `PATCH /claims/:id/status` (exists in the backend)
+ARTS only (`SUPER_ADMIN`; others get 403). Body: `{ status, note?, internal }`. Creates a timeline event and returns `{ success, data: Claim }`.
+- The detail page sends any note typed there as an **internal note** (`internal: true`); with no note it sends `internal: false`.
+- `internal` applies to the whole event: airline users must not receive it in `GET /claims` or `GET /claims/:id` (not only hidden in the UI). The new `status` value itself stays visible to them.
+
 ## Claim
 `{ id, claimNumber (unique), type, status, airlineId, airlineCode, airlineName, createdBy, createdAt, updatedAt, data, attachments }`
 
