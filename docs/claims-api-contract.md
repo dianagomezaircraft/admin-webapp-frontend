@@ -8,7 +8,10 @@ Field keys and the per-type schema live in `lib/claims.config.ts`; the backend m
 ### `GET /claims`
 - Airline user: only claims where `airlineId == user.airlineId`.
 - `SUPER_ADMIN` (see `CLAIMS_VIEW_ALL_ROLES`): all claims.
-- Response: `{ success: true, data: Claim[] }`.
+- Query (confirmed in Swagger): `status`, `type` (`majorLoss` for major loss), `q`, `page`, `pageSize` (max 100), `airlineId` (SUPER_ADMIN only).
+- `q` searches claim number, registration, reporter name and location.
+- Response: `{ success, data: Claim[], count, page, pageSize, totalPages }`.
+- `dateFrom`, `dateTo`: see "Incident-date range" at the end.
 
 ### `POST /claims`
 Headers: `Idempotency-Key: <uuid>` (required). Same key + same user => return the **original** claim (200), never create a second.
@@ -28,13 +31,18 @@ Server must:
 - Generate `claimNumber` = `<airline.code>-<TYPE_ABBR[type]>-<seq 4 digits zero-padded>` with an **atomic counter per (airline, type)** (DB transaction / `UPDATE ... RETURNING`, or sequence row with unique constraint). Abbreviations are PENDING ARTS (`CLAIM_TYPE_ABBR`).
 - Response `201 { success: true, data: Claim }`.
 
-### `GET /claims/:id`
-Used by the claim detail page. Same scoping as the list; 403/404 are shown as "Claim not found".
+### `GET /claims/:id` — confirmed (backend Swagger)
+Used by the detail page and by the post-change refresh. Same scoping as the list; 403 (access denied) and 404 are shown as "Claim not found".
 
-### `PATCH /claims/:id/status` (exists in the backend)
-ARTS only (`SUPER_ADMIN`; others get 403). Body: `{ status, note?, internal }`. Creates a timeline event and returns `{ success, data: Claim }`.
-- The detail page sends any note typed there as an **internal note** (`internal: true`); with no note it sends `internal: false`.
+### `PATCH /claims/:id/status` — confirmed (backend Swagger, `/api-docs`)
+Body: `{ "status": "<ClaimStatus>", "note"?: string, "internal"?: boolean }`.
+- ARTS only (`SUPER_ADMIN`); 403 otherwise. Creates a timeline event. Returns `{ success, data: Claim }`.
+- Statuses: `open | inReview | awaitingYou | settled | closed` (same ids as `CLAIM_STATUSES`).
+- The detail page changes status with a select + confirm modal. A note typed in the modal is always sent as an **internal note** (`{ status, note, internal: true }`); with no note it sends `{ status, note: null, internal: false }`.
 - `internal` applies to the whole event: airline users must not receive it in `GET /claims` or `GET /claims/:id` (not only hidden in the UI). The new `status` value itself stays visible to them.
+- Errors: non-2xx with `{ message }`.
+
+> Note: the rest of this document predates the real Swagger (e.g. claim number `ARTS-YYYY-NNNNNN`, `majorLoss`, `form` shape). Treat `/api-docs` as the source of truth.
 
 ## Claim
 `{ id, claimNumber (unique), type, status, airlineId, airlineCode, airlineName, createdBy, createdAt, updatedAt, data, attachments }`
@@ -50,3 +58,8 @@ Bucket `claim-attachments` (Supabase Storage), path `<requestId>/<fieldKey>/<ind
 
 ## Backend tests to write there
 Concurrent POSTs produce unique `claimNumber`s; same `Idempotency-Key` returns one claim; airline A cannot GET/list airline B claims; SUPER_ADMIN lists all.
+
+## Incident-date range on `GET /claims` — confirmed (backend Swagger)
+`dateFrom` / `dateTo` (`YYYY-MM-DD`). The portal sends them from the `from` / `to` URL params.
+- The Swagger does not describe them. Assumed (to confirm with backend): inclusive, applied to `lossDate`, claims without `lossDate` excluded, `dateFrom > dateTo` => 400.
+- Swagger `ClaimListResponse` documents `{ success, data, count, page, pageSize, totalPages }`; the portal is built on it. The endpoint description also says airline users get cursor pagination (`cursor`, `limit`), but no cursor response shape is documented, so it is not implemented. Ask backend to document it if airline users need paging.

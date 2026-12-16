@@ -2,6 +2,7 @@
 import { fetchWithAuth } from './auth';
 import { supabase } from './supabase';
 import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, type ClaimType } from './claims.config';
+import type { ListClaimsParams, ListClaimsResponse } from './claims.logic';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -13,6 +14,12 @@ export interface ClaimAttachment {
   size: number;
   storagePath: string;
   uploadedAt: string;
+}
+
+export interface ClaimEvent {
+  id: string; status: string | null; title: string; note: string | null; internal: boolean; createdAt: string;
+  // NOT in the backend Swagger yet (ClaimEvent has no author). Shown when the backend adds it; ask backend for this shape.
+  actor?: { firstName?: string; lastName?: string; email?: string } | null;
 }
 
 // Shape returned by the existing backend (GET /claims).
@@ -28,7 +35,7 @@ export interface Claim {
   reporterEmail: string;
   form: Record<string, string | boolean | null>;
   attachments: { id: string; name: string; sizeLabel: string; mimeType: string; url: string; isPhoto: boolean }[];
-  events: { id: string; status: string; title: string; note: string; internal: boolean; createdAt: string }[];
+  events: ClaimEvent[];
   airline: { id: string; name: string; code: string } | null;
   createdAt: string;
   updatedAt: string;
@@ -43,24 +50,20 @@ async function fail(response: Response, fallback: string): Promise<never> {
 const normalize = (c: Claim): Claim => ({ ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type });
 
 export const claimsService = {
-  /** Backend scopes the result: airline users get only their airline; SUPER_ADMIN gets all. Follows server paging. */
-  async getAll(): Promise<Claim[]> {
-    const all: Claim[] = [];
-    let page = 1;
-    let totalPages = 1;
-    do {
-      // ponytail: assumes the backend accepts ?page=&pageSize= (response echoes both); if ignored, totalPages stays 1.
-      const response = await fetchWithAuth(`${API_URL}/claims?page=${page}&pageSize=100`);
-      if (!response.ok) await fail(response, 'Failed to fetch claims');
-      const body = await response.json();
-      all.push(...(body.data as Claim[]));
-      totalPages = body.totalPages ?? 1;
-      page++;
-    } while (page <= totalPages);
-    return all.map(normalize);
+  /**
+   * GET /claims (backend Swagger): server-side filters + paging. Airline users only get their airline;
+   * `airlineId` is honoured for SUPER_ADMIN only. Date range is not supported by the backend yet.
+   */
+  async list(params: ListClaimsParams, signal?: AbortSignal): Promise<ListClaimsResponse<Claim>> {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
+    const response = await fetchWithAuth(`${API_URL}/claims?${qs}`, { signal });
+    if (!response.ok) await fail(response, 'Failed to fetch claims');
+    const body = (await response.json()) as ListClaimsResponse<Claim>;
+    return { ...body, data: body.data.map(normalize) };
   },
 
-  /** Server-scoped: a claim of another airline comes back as 403/404, which we treat as "not found". */
+  /** GET /claims/:id. Server-scoped: a claim of another airline comes back as 403/404, which we treat as "not found". */
   async getById(id: string): Promise<Claim | null> {
     const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}`);
     if (response.status === 404 || response.status === 403) return null;
@@ -69,16 +72,18 @@ export const claimsService = {
   },
 
   /**
-   * ARTS only (backend returns 403 otherwise). Creates a timeline event; when `internal` is true the
-   * backend hides that event (and its note) from airline users. Returns the updated claim.
+   * PATCH /claims/:id/status { status, note, internal } — confirmed in the backend Swagger (SUPER_ADMIN only,
+   * enforced server-side). When `internal` is true the backend hides that event (and its note) from airline users.
+   * Returns the status the backend saved (from the response's claim), or null if the response has none.
    */
-  async updateStatus(id: string, body: { status: string; note?: string | null; internal: boolean }): Promise<Claim> {
+  async updateStatus(id: string, body: { status: string; note: string | null; internal: boolean }): Promise<string | null> {
     const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     });
     if (!response.ok) await fail(response, 'Failed to update claim status');
-    return normalize((await response.json()).data);
+    const json = await response.json().catch(() => null);
+    return typeof json?.data?.status === 'string' ? json.data.status : null;
   },
 
   // NOT CONNECTED: create/uploadAttachments are not called while CLAIMS_SUBMIT_ENABLED is false,

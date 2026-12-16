@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -11,8 +11,15 @@ import { Plus, Search, Loader2 } from 'lucide-react';
 import { claimsService, type Claim } from '@/lib/claims';
 import { airlinesService, type Airline } from '@/lib/airlines';
 import { authService } from '@/lib/auth';
-import { canViewAllClaims } from '@/lib/claims.logic';
-import { CLAIM_LIST_COLUMNS, CLAIM_SEARCH_KEYS, CLAIM_STATUSES, CLAIM_TYPES } from '@/lib/claims.config';
+import {
+  canViewAllClaims,
+  parseClaimFilters,
+  serializeClaimFilters,
+  toApiParams,
+  type ClaimFilters,
+  type ListClaimsResponse,
+} from '@/lib/claims.logic';
+import { CLAIM_LIST_COLUMNS, CLAIM_STATUSES, CLAIM_TYPES } from '@/lib/claims.config';
 
 const getPath = (claim: Claim, path: string): string => {
   const v = path.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], claim);
@@ -28,52 +35,126 @@ const formatDate = (iso: string | null | undefined, utc = false) => {
 
 const selectClass = 'px-4 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500';
 
-export default function ClaimsPage() {
-  const router = useRouter();
-  const [claims, setClaims] = useState<Claim[]>([]);
-  const [airlines, setAirlines] = useState<Airline[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [canViewAll, setCanViewAll] = useState(false);
+const SEARCH_DEBOUNCE_MS = 400;
 
-  const [searchTerm, setSearchTerm] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [airlineFilter, setAirlineFilter] = useState('');
+type ListResult = { key: string; data?: ListClaimsResponse<Claim>; error?: string };
+
+const Spinner = ({ label }: { label: string }) => (
+  <div className="flex items-center justify-center min-h-[300px]">
+    <div className="text-center">
+      <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto mb-4" />
+      <p className="text-gray-600">{label}</p>
+    </div>
+  </div>
+);
+
+export default function ClaimsPage() {
+  // useSearchParams needs a Suspense boundary or `next build` fails on prerender.
+  return (
+    <Suspense fallback={<Spinner label="Loading claims..." />}>
+      <ClaimsList />
+    </Suspense>
+  );
+}
+
+function ClaimsList() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const filters = useMemo(() => parseClaimFilters(searchParams), [searchParams]);
+
+  const [viewAll, setViewAll] = useState<boolean | null>(null);
+  const [airlines, setAirlines] = useState<Airline[] | null>(null);
+  const [airlinesAttempt, setAirlinesAttempt] = useState(0);
+  const [airlinesError, setAirlinesError] = useState<{ attempt: number; message: string } | null>(null);
+  const [claimsAttempt, setClaimsAttempt] = useState(0);
+  const [result, setResult] = useState<ListResult | null>(null);
+
+  // Search box: local text, debounced into the URL; re-synced when the URL changes (back, Clear filters).
+  const [qInput, setQInput] = useState(filters.q ?? '');
+  const [prevQ, setPrevQ] = useState(filters.q);
+  if (filters.q !== prevQ) {
+    setPrevQ(filters.q);
+    setQInput(filters.q ?? '');
+  }
+
+  const navigate = (next: ClaimFilters, mode: 'push' | 'replace' = 'push') => {
+    const qs = serializeClaimFilters(next).toString();
+    router[mode](qs ? `${pathname}?${qs}` : pathname);
+  };
+  const setFilter = (patch: Partial<ClaimFilters>) => navigate({ ...filters, ...patch, page: 1 });
 
   useEffect(() => {
-    const viewAll = canViewAllClaims(authService.getUser());
-    setCanViewAll(viewAll);
-    loadData(viewAll);
+    const t = setTimeout(() => setViewAll(canViewAllClaims(authService.getUser())), 0);
+    return () => clearTimeout(t);
   }, []);
 
-  const loadData = async (viewAll = canViewAll) => {
-    try {
-      setLoading(true);
-      setError(null);
-      const [claimsData, airlinesData] = await Promise.all([
-        claimsService.getAll(),
-        viewAll ? airlinesService.getAll() : Promise.resolve([] as Airline[]),
-      ]);
-      setClaims(claimsData);
-      setAirlines(airlinesData);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load claims');
-      console.error('Error loading claims:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    if (!viewAll) return;
+    let cancelled = false;
+    airlinesService
+      .getAll()
+      .then((list) => !cancelled && setAirlines(list))
+      .catch((err: unknown) => {
+        console.error('Error loading airlines:', err);
+        if (!cancelled) setAirlinesError({ attempt: airlinesAttempt, message: err instanceof Error ? err.message : 'Failed to load airlines' });
+      });
+    return () => { cancelled = true; };
+  }, [viewAll, airlinesAttempt]);
 
-  const term = searchTerm.toLowerCase();
-  const filtered = claims.filter(
-    (c) =>
-      (!term || CLAIM_SEARCH_KEYS.some((k) => getPath(c, k).toLowerCase().includes(term))) &&
-      (!typeFilter || c.type === typeFilter) &&
-      (!statusFilter || c.status === statusFilter) &&
-      (!airlineFilter || c.airline?.id === airlineFilter),
+  // The airline filter only applies to SUPER_ADMIN (the backend ignores airlineId otherwise).
+  const airlineCode = viewAll ? filters.airline : undefined;
+  const waitingForAirlines = !!airlineCode && !airlines;
+  const failedAirlines = waitingForAirlines && airlinesError?.attempt === airlinesAttempt;
+  const airlineFound = !airlineCode || !!airlines?.some((a) => a.code.toLowerCase() === airlineCode.toLowerCase());
+
+  const params = useMemo(
+    () => toApiParams({ ...filters, airline: airlineCode }, airlineCode ? (airlines ?? []) : []),
+    [filters, airlineCode, airlines],
   );
-  const hasFilters = !!(searchTerm || typeFilter || statusFilter || airlineFilter);
+  const requestKey = `${JSON.stringify(params)}#${claimsAttempt}`;
+  const blocked = viewAll === null || waitingForAirlines;
+
+  useEffect(() => {
+    if (blocked) return;
+    const ctrl = new AbortController();
+    claimsService
+      .list(params, ctrl.signal)
+      .then((data) => {
+        if (ctrl.signal.aborted) return; // stale response
+        if (data.totalPages > 0 && params.page > data.totalPages) {
+          navigate({ ...filters, page: data.totalPages }, 'replace');
+          return; // keep the spinner until the redirected request answers
+        }
+        setResult({ key: requestKey, data });
+      })
+      .catch((err: unknown) => {
+        if (ctrl.signal.aborted) return;
+        console.error('Error loading claims:', err);
+        setResult({ key: requestKey, error: err instanceof Error ? err.message : 'Failed to load claims' });
+      });
+    return () => ctrl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- navigate/filters only matter through `params`/`requestKey`
+  }, [blocked, requestKey]);
+
+  useEffect(() => {
+    if (qInput.trim() === (filters.q ?? '')) return;
+    const t = setTimeout(() => navigate({ ...filters, q: qInput.trim() || undefined, page: 1 }, 'replace'), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- navigate is recreated each render
+  }, [qInput, filters]);
+
+  const current = result?.key === requestKey ? result : null;
+  const data = current?.data;
+  const error = failedAirlines ? airlinesError?.message : current?.error;
+  const loading = !error && !data;
+  const hasFilters = !!(filters.q || filters.type || filters.status || (airlineCode && airlineFound));
+
+  const retry = () => (failedAirlines ? setAirlinesAttempt((n) => n + 1) : setClaimsAttempt((n) => n + 1));
+  const clearFilters = () => {
+    setQInput('');
+    navigate({ page: 1 });
+  };
 
   const renderCell = (c: Claim, col: (typeof CLAIM_LIST_COLUMNS)[number]) => {
     switch (col.kind) {
@@ -100,17 +181,6 @@ export default function ClaimsPage() {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="text-center">
-          <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto mb-4" />
-          <p className="text-gray-600">Loading claims...</p>
-        </div>
-      </div>
-    );
-  }
-
   const header = (
     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
@@ -126,97 +196,127 @@ export default function ClaimsPage() {
     </div>
   );
 
-  if (error) {
-    return (
-      <div className="space-y-6">
-        {header}
-        <Card className="border-red-200 bg-red-50">
-          <CardContent className="p-6">
-            <p className="text-red-800 mb-4">{error}</p>
-            <Button onClick={() => loadData()} variant="secondary">Try Again</Button>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
+  const claims = data?.data ?? [];
 
   return (
     <div className="space-y-6">
       {header}
 
       <Card>
-        <CardContent className="p-4">
+        <CardContent className="p-4 space-y-3">
           <div className="flex flex-col sm:flex-row gap-4">
             <div className="flex-1 relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
               <Input
-                placeholder="Search by claim number, reporter or registration..."
+                placeholder="Search by claim number, registration, reporter or location..."
                 className="pl-10"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                value={qInput}
+                onChange={(e) => setQInput(e.target.value)}
               />
             </div>
-            <select className={selectClass} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+            <select className={selectClass} value={filters.type ?? ''} onChange={(e) => setFilter({ type: CLAIM_TYPES.find((t) => t.id === e.target.value)?.id })}>
               <option value="">All Types</option>
               {CLAIM_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
             </select>
-            <select className={selectClass} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <select className={selectClass} value={filters.status ?? ''} onChange={(e) => setFilter({ status: e.target.value || undefined })}>
               <option value="">All Statuses</option>
               {CLAIM_STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
             </select>
-            {canViewAll && (
-              <select className={selectClass} value={airlineFilter} onChange={(e) => setAirlineFilter(e.target.value)}>
+            {viewAll && (
+              <select
+                className={selectClass}
+                value={airlineFound ? (airlines?.find((a) => a.code.toLowerCase() === airlineCode?.toLowerCase())?.code ?? '') : ''}
+                onChange={(e) => setFilter({ airline: e.target.value || undefined })}
+              >
                 <option value="">All Airlines</option>
-                {airlines.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                {(airlines ?? []).map((a) => <option key={a.id} value={a.code}>{a.name}</option>)}
               </select>
             )}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-sm text-gray-500">
+            <span>Date of incident:</span>
+            <input
+              type="date"
+              value={filters.from ?? ''}
+              max={filters.to}
+              aria-label="Incident date from"
+              className={selectClass}
+              onChange={(e) => setFilter({ from: e.target.value || undefined })}
+            />
+            <input
+              type="date"
+              value={filters.to ?? ''}
+              min={filters.from}
+              aria-label="Incident date to"
+              className={selectClass}
+              onChange={(e) => setFilter({ to: e.target.value || undefined })}
+            />
           </div>
         </CardContent>
       </Card>
 
-      <Card>
-        <div className="overflow-x-auto">
-          {filtered.length === 0 ? (
-            <div className="p-12 text-center">
-              <p className="text-gray-600 mb-4">{hasFilters ? 'No claims found matching your filters' : 'No claims found'}</p>
-              {!hasFilters && (
-                <Link href="/dashboard/claims/new">
-                  <Button>
-                    <Plus className="w-4 h-4 mr-2" />
-                    Report Your First Claim
-                  </Button>
-                </Link>
-              )}
-            </div>
-          ) : (
-            <table className="w-full">
-              <thead className="bg-gray-50 border-b border-gray-200">
-                <tr>
-                  {CLAIM_LIST_COLUMNS.map((col) => (
-                    <th key={col.key} className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      {col.label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
-                {filtered.map((c) => (
-                  <tr key={c.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => router.push(`/dashboard/claims/${c.id}`)}>
+      {error ? (
+        <Card className="border-red-200 bg-red-50">
+          <CardContent className="p-6">
+            <p className="text-red-800 mb-4">{error}</p>
+            <Button onClick={retry} variant="secondary">Try again</Button>
+          </CardContent>
+        </Card>
+      ) : loading ? (
+        <Card><Spinner label="Loading claims..." /></Card>
+      ) : (
+        <Card>
+          <div className="overflow-x-auto">
+            {claims.length === 0 ? (
+              <div className="p-12 text-center">
+                <p className="text-gray-600 mb-4">{hasFilters ? 'No claims found matching your filters' : 'No claims found'}</p>
+                {hasFilters ? (
+                  <Button variant="secondary" onClick={clearFilters}>Clear filters</Button>
+                ) : (
+                  <Link href="/dashboard/claims/new">
+                    <Button>
+                      <Plus className="w-4 h-4 mr-2" />
+                      Report Your First Claim
+                    </Button>
+                  </Link>
+                )}
+              </div>
+            ) : (
+              <table className="w-full">
+                <thead className="bg-gray-50 border-b border-gray-200">
+                  <tr>
                     {CLAIM_LIST_COLUMNS.map((col) => (
-                      <td key={col.key} className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {renderCell(c, col)}
-                      </td>
+                      <th key={col.key} className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        {col.label}
+                      </th>
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </Card>
+                </thead>
+                <tbody className="bg-white divide-y divide-gray-200">
+                  {claims.map((c) => (
+                    <tr key={c.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => router.push(`/dashboard/claims/${c.id}`)}>
+                      {CLAIM_LIST_COLUMNS.map((col) => (
+                        <td key={col.key} className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                          {renderCell(c, col)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </Card>
+      )}
 
-      {filtered.length > 0 && (
-        <div className="text-sm text-gray-600">Showing {filtered.length} of {claims.length} claims</div>
+      {data && data.count > 0 && (
+        <div className="flex items-center justify-between text-sm text-gray-600">
+          <span>{data.count} claims — Page {data.page} of {data.totalPages}</span>
+          <div className="flex gap-2">
+            <Button variant="secondary" size="sm" disabled={data.page <= 1} onClick={() => navigate({ ...filters, page: data.page - 1 })}>Previous</Button>
+            <Button variant="secondary" size="sm" disabled={data.page >= data.totalPages} onClick={() => navigate({ ...filters, page: data.page + 1 })}>Next</Button>
+          </div>
+        </div>
       )}
     </div>
   );

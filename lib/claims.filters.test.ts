@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { parseClaimFilters, serializeClaimFilters, toApiParams } from './claims.logic';
+
+const parse = (qs: string) => parseClaimFilters(new URLSearchParams(qs));
+
+describe('parseClaimFilters', () => {
+  it('reads every filter from the URL', () => {
+    expect(parse('airline=AV&type=major_loss&status=open&q=HK-1234&from=2026-01-01&to=2026-01-31&page=3')).toEqual({
+      page: 3, airline: 'AV', type: 'major_loss', status: 'open', q: 'HK-1234', from: '2026-01-01', to: '2026-01-31',
+    });
+  });
+
+  it('empty URL gives { page: 1 }', () => {
+    expect(parse('')).toEqual({ page: 1 });
+  });
+
+  it('ignores invalid values', () => {
+    expect(parse('page=0&type=nope&status=OPEN&from=2026-02-30&to=hoy&airline=a b&q=%20%20')).toEqual({ page: 1 });
+    expect(parse('page=-2')).toEqual({ page: 1 });
+    expect(parse('page=1.5')).toEqual({ page: 1 });
+    expect(parse('type=majorLoss')).toEqual({ page: 1 }); // backend id is not a URL id
+  });
+
+  it('keeps valid values next to invalid ones', () => {
+    expect(parse('status=open&type=nope&page=abc')).toEqual({ page: 1, status: 'open' });
+  });
+});
+
+describe('serializeClaimFilters', () => {
+  it('is the inverse of parse and omits empty values and page=1', () => {
+    expect(serializeClaimFilters({ page: 1 }).toString()).toBe('');
+    const qs = 'airline=AV&type=major_loss&status=inReview&q=abc&from=2026-01-01&to=2026-01-31&page=2';
+    expect(serializeClaimFilters(parse(qs)).toString()).toBe(qs);
+  });
+});
+
+describe('toApiParams', () => {
+  const airlines = [{ id: 'uuid-av', code: 'AV' }];
+
+  it('converts airline code -> airlineId and major_loss -> majorLoss', () => {
+    expect(toApiParams({ page: 2, airline: 'av', type: 'major_loss', status: 'open', q: 'x' }, airlines)).toEqual({
+      page: 2, pageSize: 20, status: 'open', type: 'majorLoss', q: 'x', airlineId: 'uuid-av',
+    });
+  });
+
+  it('maps from/to to dateFrom/dateTo', () => {
+    expect(toApiParams({ page: 1, from: '2026-01-01', to: '2026-01-31' })).toEqual({
+      page: 1, pageSize: 20, dateFrom: '2026-01-01', dateTo: '2026-01-31',
+    });
+  });
+
+  it('omits an unknown airline', () => {
+    expect(toApiParams({ page: 1, airline: 'ZZ' }, airlines)).toEqual({ page: 1, pageSize: 20 });
+  });
+});
