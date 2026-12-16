@@ -35,7 +35,7 @@ export const CLAIM_NUMBER = {
 } as const;
 
 // PENDING ARTS: status catalog. Ids are the ones the existing backend returns (seen in real data);
-// unknown ids fall back to a humanized label. No UI to change status.
+// unknown ids fall back to a humanized label. Status is changed from the claim detail page (select + confirm modal).
 export const CLAIM_STATUSES = [
   { id: 'open', label: 'Open', variant: 'blue' },
   { id: 'inReview', label: 'In review', variant: 'yellow' },
@@ -196,9 +196,6 @@ export const CLAIM_LIST_COLUMNS = [
   { key: 'status', label: 'Status', kind: 'status' },
   { key: 'createdAt', label: 'Created', kind: 'date' },
 ] as const;
-
-// Fields the list search box matches against.
-export const CLAIM_SEARCH_KEYS = ['number', 'reporterName', 'registration'] as const;
 
 // Read-only detail view: backend `form` keys -> labels (null/empty values are skipped).
 export const CLAIM_DETAIL_FIELDS: { key: string; label: string }[] = [

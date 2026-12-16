@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CLAIM_SCHEMAS, CLAIM_TYPES, type ClaimType } from './claims.config';
 import {
-  buildClaimData, buildClaimNumber, canAccessClaim, canViewAllClaims, isValidClaimNumber,
+  buildClaimData, buildClaimNumber, buildHistory, canAccessClaim, canViewAllClaims, isValidClaimNumber,
   validateAll, validateFile, validateStep, visibleFields, type Values,
 } from './claims.logic';
 
@@ -126,5 +126,23 @@ describe('permissions', () => {
     expect(canAccessClaim({ role: 'ADMIN', airlineId: 'a' }, { airlineId: 'b' })).toBe(false);
     expect(canAccessClaim({ role: 'SUPER_ADMIN' }, { airlineId: 'b' })).toBe(true);
     expect(canAccessClaim(null, { airlineId: 'b' })).toBe(false);
+  });
+});
+
+describe('buildHistory', () => {
+  it('orders newest first and derives the previous status', () => {
+    const h = buildHistory([
+      { id: 'c', status: 'closed', createdAt: '2026-12-03T00:00:00Z' },
+      { id: 'a', status: 'open', createdAt: '2026-12-01T00:00:00Z' },
+      { id: 'b', status: 'inReview', createdAt: '2026-12-02T00:00:00Z' },
+    ]);
+    expect(h.map((e) => [e.id, e.from])).toEqual([['c', 'inReview'], ['b', 'open'], ['a', null]]);
+  });
+  it('has no from when status did not change', () => {
+    const h = buildHistory([
+      { id: 'a', status: 'open', createdAt: '2026-12-01T00:00:00Z' },
+      { id: 'b', status: 'open', createdAt: '2026-12-02T00:00:00Z' },
+    ]);
+    expect(h[0].from).toBeNull();
   });
 });

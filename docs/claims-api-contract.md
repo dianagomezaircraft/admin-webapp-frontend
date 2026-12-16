@@ -8,7 +8,10 @@ Field keys and the per-type schema live in `lib/claims.config.ts`; the backend m
 ### `GET /claims`
 - Airline user: only claims where `airlineId == user.airlineId`.
 - `SUPER_ADMIN` (see `CLAIMS_VIEW_ALL_ROLES`): all claims.
-- Response: `{ success: true, data: Claim[] }`.
+- Query (confirmed in Swagger): `status`, `type` (`majorLoss` for major loss), `q`, `page`, `pageSize` (max 100), `airlineId` (SUPER_ADMIN only).
+- `q` searches claim number, registration, reporter name and location.
+- Response: `{ success, data: Claim[], count, page, pageSize, totalPages }`.
+- `dateFrom`, `dateTo`: see "Incident-date range" at the end.
 
 ### `POST /claims`
 Headers: `Idempotency-Key: <uuid>` (required). Same key + same user => return the **original** claim (200), never create a second.
@@ -28,6 +31,17 @@ Server must:
 - Generate `claimNumber` = `<airline.code>-<TYPE_ABBR[type]>-<seq 4 digits zero-padded>` with an **atomic counter per (airline, type)** (DB transaction / `UPDATE ... RETURNING`, or sequence row with unique constraint). Abbreviations are PENDING ARTS (`CLAIM_TYPE_ABBR`).
 - Response `201 { success: true, data: Claim }`.
 
+### `PATCH /claims/:id/status` — confirmed (backend Swagger, `/api-docs`)
+Body: `{ "status": "<ClaimStatus>", "note"?: string, "internal"?: boolean }`. The frontend only sends `status`.
+- ARTS only (`SUPER_ADMIN`); 403 otherwise. Creates a timeline event. Returns `{ success, data: Claim }`.
+- Statuses: `open | inReview | awaitingYou | settled | closed` (same ids as `CLAIM_STATUSES`).
+- Errors: non-2xx with `{ message }`.
+
+### `GET /claims/:id` — confirmed (backend Swagger)
+Used by the detail page and by the post-change refresh. 403 access denied, 404 not found.
+
+> Note: the rest of this document predates the real Swagger (e.g. claim number `ARTS-YYYY-NNNNNN`, `majorLoss`, `form` shape). Treat `/api-docs` as the source of truth.
+
 ## Claim
 `{ id, claimNumber (unique), type, status, airlineId, airlineCode, airlineName, createdBy, createdAt, updatedAt, data, attachments }`
 
@@ -42,3 +56,8 @@ Bucket `claim-attachments` (Supabase Storage), path `<requestId>/<fieldKey>/<ind
 
 ## Backend tests to write there
 Concurrent POSTs produce unique `claimNumber`s; same `Idempotency-Key` returns one claim; airline A cannot GET/list airline B claims; SUPER_ADMIN lists all.
+
+## Incident-date range on `GET /claims` — confirmed (backend Swagger)
+`dateFrom` / `dateTo` (`YYYY-MM-DD`). The portal sends them from the `from` / `to` URL params.
+- The Swagger does not describe them. Assumed (to confirm with backend): inclusive, applied to `lossDate`, claims without `lossDate` excluded, `dateFrom > dateTo` => 400.
+- Swagger `ClaimListResponse` documents `{ success, data, count, page, pageSize, totalPages }`; the portal is built on it. The endpoint description also says airline users get cursor pagination (`cursor`, `limit`), but no cursor response shape is documented, so it is not implemented. Ask backend to document it if airline users need paging.

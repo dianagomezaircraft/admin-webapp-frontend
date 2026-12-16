@@ -1,10 +1,13 @@
 // lib/claims.logic.ts — pure functions (no React, no network) driven by claims.config.ts
 import {
   ATTACHMENT_LIMITS,
+  BACKEND_TYPE_ALIASES,
   CLAIMS_VIEW_ALL_ROLES,
+  CLAIM_STATUSES,
   CLAIM_NUMBER,
   CLAIM_SCHEMAS,
   CLAIM_TYPE_ABBR,
+  CLAIM_TYPES,
   type ClaimType,
   type FieldDef,
 } from './claims.config';
@@ -113,3 +116,138 @@ export const canViewAllClaims = (user: ClaimUser) => !!user?.role && CLAIMS_VIEW
 /** UI-side mirror of the backend rule (the backend is the real enforcement). */
 export const canAccessClaim = (user: ClaimUser, claim: { airlineId: string }) =>
   canViewAllClaims(user) || (!!user?.airlineId && user.airlineId === claim.airlineId);
+
+// ---------------------------------------------------------------- history
+
+/** Newest first. `from` = status of the previous event that had one (null for the first / non-status events). */
+export function buildHistory<E extends { status: string | null; createdAt: string }>(events: E[]): (E & { from: string | null })[] {
+  let prev: string | null = null;
+  return [...events]
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+    .map((e) => {
+      const from = e.status && prev && prev !== e.status ? prev : null;
+      if (e.status) prev = e.status;
+      return { ...e, from };
+    })
+    .reverse();
+}
+
+export type StatusVariant = (typeof CLAIM_STATUSES)[number]['variant'] | 'gray';
+
+/** Label + badge variant for a status id. Unknown ids get a humanized label and gray. */
+export const statusLabel = (id: string): { label: string; variant: StatusVariant } =>
+  CLAIM_STATUSES.find((s) => s.id === id) ?? { label: id.replace(/([A-Z])/g, ' $1').replace(/^./, (x) => x.toUpperCase()), variant: 'gray' };
+
+const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+
+/** Groups (already ordered) events by calendar day in the user's local time zone. Labels: Today / Yesterday / "Dec 15, 2026". */
+export function groupByDay<E extends { createdAt: string }>(events: E[], now = new Date()): { key: string; label: string; items: E[] }[] {
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const groups: { key: string; label: string; items: E[] }[] = [];
+  for (const e of events) {
+    const d = new Date(e.createdAt);
+    const key = dayKey(d);
+    let g = groups.find((x) => x.key === key);
+    if (!g) {
+      const label = key === dayKey(now) ? 'Today' : key === dayKey(yesterday) ? 'Yesterday'
+        : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      g = { key, label, items: [] };
+      groups.push(g);
+    }
+    g.items.push(e);
+  }
+  return groups;
+}
+
+// ---------------------------------------------------------------- list filters (URL <-> API)
+
+export const CLAIMS_PAGE_SIZE = 20;
+
+/** Filters as they live in the URL (`type` uses the frontend id, `airline` is the airline code). */
+export interface ClaimFilters {
+  page: number;
+  airline?: string;
+  type?: ClaimType;
+  status?: string;
+  q?: string;
+  /** Incident-date range, YYYY-MM-DD, inclusive. Sent to the API as dateFrom/dateTo. */
+  from?: string;
+  to?: string;
+}
+
+/** Query params of GET /claims (backend Swagger). `type` uses the backend id (`majorLoss`). */
+export interface ListClaimsParams {
+  page: number;
+  pageSize: number;
+  status?: string;
+  type?: string;
+  q?: string;
+  airlineId?: string;
+  dateFrom?: string;
+  dateTo?: string;
+}
+
+export interface ListClaimsResponse<T> {
+  data: T[];
+  count: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+const isIsoDate = (s: string) => {
+  const d = new Date(`${s}T00:00:00Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
+
+/** Reads filters from a URL. Invalid values are ignored; an empty URL gives `{ page: 1 }`. */
+export function parseClaimFilters(sp: { get(name: string): string | null }): ClaimFilters {
+  const filters: ClaimFilters = { page: 1 };
+  const page = sp.get('page')?.trim() ?? '';
+  if (/^\d+$/.test(page) && Number(page) >= 1 && Number.isSafeInteger(Number(page))) filters.page = Number(page);
+
+  const airline = sp.get('airline')?.trim() ?? '';
+  if (/^[A-Za-z0-9]{1,10}$/.test(airline)) filters.airline = airline;
+
+  const type = sp.get('type')?.trim() ?? '';
+  if (CLAIM_TYPES.some((t) => t.id === type)) filters.type = type as ClaimType;
+
+  const status = sp.get('status')?.trim() ?? '';
+  if (CLAIM_STATUSES.some((s) => s.id === status)) filters.status = status;
+
+  const q = sp.get('q')?.trim() ?? '';
+  if (q) filters.q = q.slice(0, 100);
+
+  const from = sp.get('from')?.trim() ?? '';
+  if (isIsoDate(from)) filters.from = from;
+  const to = sp.get('to')?.trim() ?? '';
+  if (isIsoDate(to)) filters.to = to;
+  return filters;
+}
+
+/** Inverse of parseClaimFilters. Empty values and `page=1` are left out. */
+export function serializeClaimFilters(f: ClaimFilters): URLSearchParams {
+  const sp = new URLSearchParams();
+  if (f.airline) sp.set('airline', f.airline);
+  if (f.type) sp.set('type', f.type);
+  if (f.status) sp.set('status', f.status);
+  if (f.q) sp.set('q', f.q);
+  if (f.from) sp.set('from', f.from);
+  if (f.to) sp.set('to', f.to);
+  if (f.page > 1) sp.set('page', String(f.page));
+  return sp;
+}
+
+/** URL filters -> GET /claims params. Airline code -> airlineId (unknown code: omitted); major_loss -> majorLoss; from/to -> dateFrom/dateTo. */
+export function toApiParams(f: ClaimFilters, airlines: { id: string; code: string }[] = []): ListClaimsParams {
+  const params: ListClaimsParams = { page: f.page, pageSize: CLAIMS_PAGE_SIZE };
+  if (f.status) params.status = f.status;
+  if (f.type) params.type = Object.entries(BACKEND_TYPE_ALIASES).find(([, v]) => v === f.type)?.[0] ?? f.type;
+  if (f.q) params.q = f.q;
+  if (f.from) params.dateFrom = f.from;
+  if (f.to) params.dateTo = f.to;
+  const airlineId = f.airline ? airlines.find((a) => a.code.toLowerCase() === f.airline!.toLowerCase())?.id : undefined;
+  if (airlineId) params.airlineId = airlineId;
+  return params;
+}
