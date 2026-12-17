@@ -41,6 +41,14 @@ export interface Claim {
   updatedAt: string;
 }
 
+/** PATCH status answered 409: another user changed the claim first. `currentStatus` is the real one (null if the body had none). */
+export class StatusConflictError extends Error {
+  constructor(message: string, public currentStatus: string | null) {
+    super(message);
+    this.name = 'StatusConflictError';
+  }
+}
+
 async function fail(response: Response, fallback: string): Promise<never> {
   const error = await response.json().catch(() => ({}));
   throw new Error(error.message || fallback);
@@ -72,15 +80,19 @@ export const claimsService = {
   },
 
   /**
-   * PATCH /claims/:id/status { status, note, internal } — confirmed in the backend Swagger (SUPER_ADMIN only,
-   * enforced server-side). When `internal` is true the backend hides that event (and its note) from airline users.
-   * Returns the status the backend saved (from the response's claim), or null if the response has none.
+   * PATCH /claims/:id/status { status, expectedStatus, note } (backend Swagger; SUPER_ADMIN only, enforced server-side).
+   * `expectedStatus` must be the status we last read: otherwise the backend answers 409 with the real `currentStatus`
+   * (thrown here as StatusConflictError). The note is always internal. Returns the saved status, or null if the response has none.
    */
-  async updateStatus(id: string, body: { status: string; note: string | null; internal: boolean }): Promise<string | null> {
+  async updateStatus(id: string, body: { status: string; expectedStatus: string; note: string | null }): Promise<string | null> {
     const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     });
+    if (response.status === 409) {
+      const err = await response.json().catch(() => ({}));
+      throw new StatusConflictError(err.message || 'The claim status was changed by someone else', err.currentStatus ?? err.data?.currentStatus ?? null);
+    }
     if (!response.ok) await fail(response, 'Failed to update claim status');
     const json = await response.json().catch(() => null);
     return typeof json?.data?.status === 'string' ? json.data.status : null;
