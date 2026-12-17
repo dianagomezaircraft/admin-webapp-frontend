@@ -10,10 +10,10 @@ import { Button } from '@/components/ui/Button';
 import { Label } from '@/components/ui/Label';
 import { Textarea } from '@/components/ui/Textarea';
 import { ClaimHistory } from '@/components/claims/ClaimHistory';
-import { claimsService, type Claim } from '@/lib/claims';
+import { claimsService, StatusConflictError, type Claim } from '@/lib/claims';
 import { authService } from '@/lib/auth';
-import { buildHistory, buildStatusUpdate, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
-import { CLAIM_DETAIL_FIELDS, CLAIM_STATUSES, CLAIM_TYPES } from '@/lib/claims.config';
+import { allowedTransitions, buildHistory, buildStatusUpdate, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
+import { CLAIM_DETAIL_FIELDS, CLAIM_TYPES } from '@/lib/claims.config';
 import { ClaimAttachments } from '@/components/claims/ClaimAttachments';
 
 const SHOWN_ELSEWHERE = ['time', 'date', 'airline', 'type'];
@@ -92,6 +92,7 @@ export default function ClaimDetailPage() {
   const [saving, setSaving] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [refreshWarning, setRefreshWarning] = useState(false);
+  const [conflictNotice, setConflictNotice] = useState<string | null>(null);
 
   const closeModal = useCallback(() => {
     setPendingStatus(null);
@@ -109,12 +110,26 @@ export default function ClaimDetailPage() {
     }
     setSaving(true);
     setStatusError(null);
+    setConflictNotice(null);
     try {
       // Update badge/select right away from the PATCH response; the GET below fills in the History.
-      const saved = await claimsService.updateStatus(id, update.body);
+      // PATCH uses the UUID: the URL param may be the readable number.
+      const saved = await claimsService.updateStatus(claim.id, update.body);
       setClaim((c) => (c ? { ...c, status: saved ?? pendingStatus } : c));
-    } catch {
-      setStatusError("We couldn't update the status. Please try again.");
+    } catch (err) {
+      if (err instanceof StatusConflictError) {
+        // Someone else changed it first: tell the user and show the real status.
+        const real = err.currentStatus ? ` to ${statusLabel(err.currentStatus).label}` : '';
+        setConflictNotice(`Another user already changed this claim${real}. Showing the current status.`);
+        closeModal();
+        try {
+          setClaim(await claimsService.getById(id));
+        } catch {
+          setRefreshWarning(true);
+        }
+      } else {
+        setStatusError("We couldn't update the status. Please try again.");
+      }
       setSaving(false);
       return;
     }
@@ -195,7 +210,7 @@ export default function ClaimDetailPage() {
           <Badge variant="gray">{CLAIM_TYPES.find((t) => t.id === claim.type)?.label ?? claim.type}</Badge>
         </div>
         {/* ARTS only (SUPER_ADMIN). The backend enforces the permission too. */}
-        {canChangeClaimStatus(user) && (
+        {canChangeClaimStatus(user) && allowedTransitions(claim.status).length > 0 && (
           <div className="mt-3 flex items-center gap-2">
             <label htmlFor="claim-status" className="text-sm font-medium text-gray-700">Status</label>
             <select
@@ -205,9 +220,15 @@ export default function ClaimDetailPage() {
               onChange={(e) => e.target.value !== claim.status && setPendingStatus(e.target.value)}
               className="px-3 py-1.5 border border-gray-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
-              {!CLAIM_STATUSES.some((s) => s.id === claim.status) && <option value={claim.status}>{st.label}</option>}
-              {CLAIM_STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+              <option value={claim.status}>{st.label}</option>
+              {allowedTransitions(claim.status).map((sid) => <option key={sid} value={sid}>{statusLabel(sid).label}</option>)}
             </select>
+          </div>
+        )}
+        {conflictNotice && (
+          <div role="alert" className="mt-3 flex items-start space-x-2 bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded text-sm">
+            <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+            <span>{conflictNotice}</span>
           </div>
         )}
         {refreshWarning && (
