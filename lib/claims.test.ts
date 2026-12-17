@@ -4,37 +4,47 @@ const fetchWithAuth = vi.fn();
 vi.mock('./auth', () => ({ fetchWithAuth }));
 vi.mock('./supabase', () => ({ supabase: {} }));
 
-const { claimsService } = await import('./claims');
+const { claimsService, StatusConflictError } = await import('./claims');
 
 afterEach(() => fetchWithAuth.mockReset());
 
 describe('claimsService.updateStatus', () => {
-  const normal = { status: 'closed', note: null, internal: false };
+  const body = { status: 'closed', expectedStatus: 'inReview', note: null };
 
-  it('PATCHes /claims/:id/status with { status, note, internal }', async () => {
+  it('PATCHes /claims/:id/status with exactly { status, expectedStatus, note }', async () => {
     fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ data: { status: 'closed' } }) });
-    expect(await claimsService.updateStatus('abc', normal)).toBe('closed');
+    expect(await claimsService.updateStatus('abc', body)).toBe('closed');
     const [url, opts] = fetchWithAuth.mock.calls[0];
     expect(url).toMatch(/\/claims\/abc\/status$/);
     expect(opts.method).toBe('PATCH');
-    expect(JSON.parse(opts.body)).toEqual(normal);
+    expect(JSON.parse(opts.body)).toEqual(body);
+  });
+
+  it('sends the note in the same request as the status (atomic)', async () => {
+    fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ data: { status: 'closed' } }) });
+    await claimsService.updateStatus('abc', { ...body, note: 'check engine logs' });
+    expect(fetchWithAuth).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchWithAuth.mock.calls[0][1].body).note).toBe('check engine logs');
   });
 
   it('returns null when the response has no claim', async () => {
     fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
-    expect(await claimsService.updateStatus('abc', normal)).toBeNull();
+    expect(await claimsService.updateStatus('abc', body)).toBeNull();
   });
 
   it('throws the server message on error', async () => {
-    fetchWithAuth.mockResolvedValue({ ok: false, json: async () => ({ message: 'Forbidden' }) });
-    await expect(claimsService.updateStatus('abc', normal)).rejects.toThrow('Forbidden');
+    fetchWithAuth.mockResolvedValue({ ok: false, status: 403, json: async () => ({ error: 'Forbidden' }) });
+    await expect(claimsService.updateStatus('abc', body)).rejects.toThrow('Forbidden');
   });
 
-  it('sends an internal note as typed', async () => {
-    fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ data: { status: 'inReview' } }) });
-    const body = { status: 'inReview', note: 'check engine logs', internal: true };
-    expect(await claimsService.updateStatus('abc', body)).toBe('inReview');
-    expect(JSON.parse(fetchWithAuth.mock.calls[0][1].body)).toEqual(body);
+  it.each([
+    { success: false, error: 'Status changed', currentStatus: 'settled' },
+    { success: false, error: 'Status changed', data: { currentStatus: 'settled' } },
+  ])('409 -> StatusConflictError with the real current status %#', async (json) => {
+    fetchWithAuth.mockResolvedValue({ ok: false, status: 409, json: async () => json });
+    const err = await claimsService.updateStatus('abc', body).catch((e) => e);
+    expect(err).toBeInstanceOf(StatusConflictError);
+    expect(err.currentStatus).toBe('settled');
   });
 });
 
