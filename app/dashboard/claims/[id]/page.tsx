@@ -119,13 +119,15 @@ export default function ClaimDetailPage() {
     } catch (err) {
       if (err instanceof StatusConflictError) {
         // Someone else changed it first: tell the user and show the real status.
-        const real = err.currentStatus ? ` to ${statusLabel(err.currentStatus).label}` : '';
-        setConflictNotice(`Another user already changed this claim${real}. Showing the current status.`);
+        const to = err.currentStatus ? ` to ${statusLabel(err.currentStatus).label}` : '';
+        setConflictNotice(`Another user already changed this claim${to}. Showing the current status.`);
         closeModal();
+        const real = err.currentStatus;
+        if (real) setClaim((c) => (c ? { ...c, status: real } : c)); // correct even if the reload below fails
         try {
           setClaim(await claimsService.getById(id));
         } catch {
-          setRefreshWarning(true);
+          setConflictNotice((n) => `${n} We couldn't refresh the History: reload to see it.`);
         }
       } else {
         setStatusError("We couldn't update the status. Please try again.");

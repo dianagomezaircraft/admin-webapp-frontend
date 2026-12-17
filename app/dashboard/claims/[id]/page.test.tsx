@@ -119,4 +119,17 @@ describe('claim status change', () => {
     await waitFor(() => expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('awaitingYou'));
     expect(getById).toHaveBeenCalledTimes(2);
   });
+
+  it('a 409 whose reload fails still applies the real status and does not claim a change was saved', async () => {
+    await open();
+    updateStatus.mockRejectedValue(new StatusConflictError('Conflict', 'inReview'));
+    choose('inReview');
+    getById.mockRejectedValue(new Error('network'));
+    fireEvent.click(confirmBtn());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('inReview');
+    const alerts = screen.getAllByRole('alert').map((a) => a.textContent).join(' ');
+    expect(alerts).toContain('In review');
+    expect(alerts).not.toContain('The status was changed');
+  });
 });
