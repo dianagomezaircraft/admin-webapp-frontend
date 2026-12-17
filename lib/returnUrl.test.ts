@@ -6,6 +6,11 @@ const origin = 'https://portal.test';
 describe('safeReturnUrl', () => {
   it('falls back to /dashboard', () => expect(DEFAULT_AFTER_LOGIN).toBe('/dashboard'));
 
+  // Acceptance cases from the user story's test list.
+  it('accepts /claims/ARTS-000001', () => expect(safeReturnUrl('/claims/ARTS-000001', origin)).toBe('/claims/ARTS-000001'));
+  it.each(['https://otro-sitio.com', '//otro-sitio.com'])('rejects %s', (v) =>
+    expect(safeReturnUrl(v, origin)).toBe(DEFAULT_AFTER_LOGIN));
+
   it.each(['/dashboard/claims/1', '/dashboard/claims/ARTS-000001?tab=x'])('keeps internal path %s', (v) =>
     expect(safeReturnUrl(v, origin)).toBe(v));
 

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { notFound, useParams } from 'next/navigation';
 import Link from 'next/link';
-import { AlertCircle, ArrowLeft, Loader2, Lock, Paperclip, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Loader2, Lock, X } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -14,7 +14,7 @@ import { claimsService, type Claim } from '@/lib/claims';
 import { authService } from '@/lib/auth';
 import { buildHistory, buildStatusUpdate, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
 import { CLAIM_DETAIL_FIELDS, CLAIM_STATUSES, CLAIM_TYPES } from '@/lib/claims.config';
-import { openSignedDownload } from '@/lib/download';
+import { ClaimAttachments } from '@/components/claims/ClaimAttachments';
 
 const SHOWN_ELSEWHERE = ['time', 'date', 'airline', 'type'];
 
@@ -92,23 +92,6 @@ export default function ClaimDetailPage() {
   const [saving, setSaving] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [refreshWarning, setRefreshWarning] = useState(false);
-  const [downloading, setDownloading] = useState<string | null>(null);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-
-  // The signed URL expires, so it is requested on every click and never kept.
-  // The new tab is opened inside the click (before any await) so Safari does not block it.
-  const download = async (attachmentId: string) => {
-    if (downloading || !claim) return;
-    setDownloading(attachmentId);
-    setDownloadError(null);
-    try {
-      await openSignedDownload(() => claimsService.getAttachmentUrl(claim.id, attachmentId));
-    } catch {
-      setDownloadError(attachmentId);
-    } finally {
-      setDownloading(null);
-    }
-  };
 
   const closeModal = useCallback(() => {
     setPendingStatus(null);
@@ -251,37 +234,7 @@ export default function ClaimDetailPage() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader><CardTitle>Attachments</CardTitle></CardHeader>
-        <CardContent>
-          {claim.attachments.length === 0 ? (
-            <p className="text-sm text-gray-600">No attachments</p>
-          ) : (
-            <ul className="space-y-2">
-              {claim.attachments.map((a) => (
-                <li key={a.id} className="text-sm">
-                  <div className="flex items-center gap-2">
-                    <Paperclip className="w-4 h-4 text-gray-400" />
-                    <button
-                      type="button"
-                      onClick={() => download(a.id)}
-                      disabled={downloading === a.id}
-                      className="text-blue-600 hover:underline disabled:opacity-60 text-left"
-                    >
-                      {a.name}
-                    </button>
-                    <span className="text-gray-500">{a.sizeLabel}</span>
-                    {downloading === a.id && <Loader2 className="w-4 h-4 animate-spin text-blue-600" aria-label="Downloading" />}
-                  </div>
-                  {downloadError === a.id && (
-                    <p role="alert" className="ml-6 mt-1 text-red-700">We couldn&apos;t download this file. Please try again.</p>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+      <ClaimAttachments attachments={claim.attachments} getUrl={(attachmentId) => claimsService.getAttachmentUrl(claim.id, attachmentId)} />
 
       <ClaimHistory events={events} />
 
