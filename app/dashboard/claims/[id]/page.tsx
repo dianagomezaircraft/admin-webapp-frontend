@@ -1,85 +1,23 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { notFound, useParams } from 'next/navigation';
 import Link from 'next/link';
-import { AlertCircle, ArrowLeft, Loader2, Lock, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Label } from '@/components/ui/Label';
-import { Textarea } from '@/components/ui/Textarea';
 import { ClaimHistory } from '@/components/claims/ClaimHistory';
 import { claimsService, type Claim } from '@/lib/claims';
 import { authService } from '@/lib/auth';
-import { buildHistory, buildStatusUpdate, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
-import { CLAIM_DETAIL_FIELDS, CLAIM_STATUSES, CLAIM_TYPES } from '@/lib/claims.config';
+import { buildHistory, canChangeClaimStatus, claimFormRows, statusLabel, visibleEvents, type StatusUpdateBody } from '@/lib/claims.logic';
+import { CLAIM_DETAIL_FIELDS, CLAIM_TYPES } from '@/lib/claims.config';
 import { ClaimAttachments } from '@/components/claims/ClaimAttachments';
+import { ClaimStatusChange } from '@/components/claims/ClaimStatusChange';
 
 const SHOWN_ELSEWHERE = ['time', 'date', 'airline', 'type'];
 
 const show = (v: string | boolean | null | undefined) => (typeof v === 'boolean' ? (v ? 'Yes' : 'No') : v);
-
-function StatusConfirmModal({ number, from, to, note, onNoteChange, saving, error, onConfirm, onClose }: {
-  number: string; from: string; to: string; note: string; onNoteChange: (note: string) => void;
-  saving: boolean; error: string | null; onConfirm: () => void; onClose: () => void;
-}) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !saving && onClose();
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [saving, onClose]);
-
-  return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-labelledby="status-modal-title">
-      <Card className="w-full max-w-md">
-        <CardContent className="p-0">
-          <div className="flex items-start justify-between p-6 border-b border-gray-200">
-            <h3 id="status-modal-title" className="text-lg font-semibold text-gray-900">Change claim status?</h3>
-            <button onClick={onClose} disabled={saving} aria-label="Close" className="text-gray-400 hover:text-gray-600 transition-colors disabled:opacity-40">
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-          <div className="p-6 space-y-4">
-            <p className="text-sm text-gray-700">
-              Claim <span className="font-mono font-semibold">{number}</span> will change from <strong>{from}</strong> to <strong>{to}</strong>.
-            </p>
-            <div className="rounded-md border border-yellow-300 bg-yellow-50 p-4">
-              <Label htmlFor="internal-note" className="flex items-center gap-1.5">
-                <Lock className="w-4 h-4 text-yellow-700" /> Internal note <span className="font-normal text-gray-500">(optional)</span>
-              </Label>
-              <Textarea
-                id="internal-note"
-                className="bg-white"
-                value={note}
-                maxLength={INTERNAL_NOTE_MAX}
-                disabled={saving}
-                placeholder="Only visible to ARTS"
-                onChange={(e) => onNoteChange(e.target.value)}
-              />
-              <p className="mt-1 text-xs text-yellow-800">
-                Never shown to the client: not in the app and not in their claim queries.
-                {note.trim() && ' This status change will only appear in the ARTS history.'}
-              </p>
-            </div>
-            {error && (
-              <div role="alert" className="flex items-start space-x-2 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded text-sm">
-                <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-          </div>
-          <div className="flex justify-end space-x-3 p-6 border-t border-gray-200">
-            <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button onClick={onConfirm} disabled={saving}>
-              {saving ? (<><Loader2 className="w-4 h-4 mr-2 animate-spin inline" />Updating...</>) : 'Confirm change'}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
 
 export default function ClaimDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -87,46 +25,20 @@ export default function ClaimDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [user, setUser] = useState<ReturnType<typeof authService.getUser>>(null);
-  const [pendingStatus, setPendingStatus] = useState<string | null>(null);
-  const [note, setNote] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [statusError, setStatusError] = useState<string | null>(null);
   const [refreshWarning, setRefreshWarning] = useState(false);
 
-  const closeModal = useCallback(() => {
-    setPendingStatus(null);
-    setNote('');
-    setStatusError(null);
-  }, []);
-
-  const confirmStatus = async () => {
-    if (saving || !pendingStatus || !claim) return; // no double submit
-    // A typed note is always sent as internal (ARTS only); without one the change is a normal event.
-    const update = buildStatusUpdate(claim.status, pendingStatus, note);
-    if (!update.ok) {
-      setStatusError(update.error);
-      return;
-    }
-    setSaving(true);
-    setStatusError(null);
+  // Status + internal note in one PATCH. Throws on failure so ClaimStatusChange keeps the modal and the note.
+  const submitStatus = async (body: StatusUpdateBody) => {
+    const saved = await claimsService.updateStatus(id, body);
+    // Update badge/select right away; the GET below fills in the History (quietly, no full-page spinner).
+    setClaim((c) => (c ? { ...c, status: saved ?? body.status } : c));
     try {
-      // Update badge/select right away from the PATCH response; the GET below fills in the History.
-      const saved = await claimsService.updateStatus(id, update.body);
-      setClaim((c) => (c ? { ...c, status: saved ?? pendingStatus } : c));
-    } catch {
-      setStatusError("We couldn't update the status. Please try again.");
-      setSaving(false);
-      return;
-    }
-    // Saved. Re-read quietly (no full-page spinner) so badge, select and History update.
-    try {
-      setClaim(await claimsService.getById(id));
+      const fresh = await claimsService.getById(id);
+      if (fresh) setClaim(fresh);
       setRefreshWarning(false);
     } catch {
       setRefreshWarning(true);
     }
-    setSaving(false);
-    closeModal();
   };
 
   useEffect(() => {
@@ -196,19 +108,12 @@ export default function ClaimDetailPage() {
         </div>
         {/* ARTS only (SUPER_ADMIN). The backend enforces the permission too. */}
         {canChangeClaimStatus(user) && (
-          <div className="mt-3 flex items-center gap-2">
-            <label htmlFor="claim-status" className="text-sm font-medium text-gray-700">Status</label>
-            <select
-              id="claim-status"
-              value={claim.status}
-              disabled={saving}
-              onChange={(e) => e.target.value !== claim.status && setPendingStatus(e.target.value)}
-              className="px-3 py-1.5 border border-gray-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              {!CLAIM_STATUSES.some((s) => s.id === claim.status) && <option value={claim.status}>{st.label}</option>}
-              {CLAIM_STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </select>
-          </div>
+          <ClaimStatusChange
+            claimNumber={claim.number}
+            currentStatus={claim.status}
+            submit={submitStatus}
+            onConflict={(status) => setClaim((c) => (c ? { ...c, status } : c))}
+          />
         )}
         {refreshWarning && (
           <div role="alert" className="mt-3 flex items-start space-x-2 bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded text-sm">
@@ -240,19 +145,6 @@ export default function ClaimDetailPage() {
 
       <Link href="/dashboard/claims"><Button variant="secondary">Back to Claims</Button></Link>
 
-      {pendingStatus && (
-        <StatusConfirmModal
-          number={claim.number}
-          from={st.label}
-          to={statusLabel(pendingStatus).label}
-          note={note}
-          onNoteChange={(v) => { setNote(v); setStatusError(null); }}
-          saving={saving}
-          error={statusError}
-          onConfirm={confirmStatus}
-          onClose={closeModal}
-        />
-      )}
     </div>
   );
 }
