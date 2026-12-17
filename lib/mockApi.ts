@@ -2,6 +2,7 @@
 // (see isMockApi in lib/auth.ts); never used otherwise. Shapes follow the backend Swagger (`/api-docs`).
 // State lives in memory: a page reload resets status changes.
 import type { Claim, ClaimEvent } from './claims';
+import { INTERNAL_NOTE_MAX, nextStatuses } from './claims.logic';
 
 type MockClaim = Claim;
 
@@ -134,11 +135,17 @@ export async function mockFetch(input: string, init: RequestInit = {}): Promise<
   if (statusMatch && method === 'PATCH') {
     const claim = findClaim(statusMatch[1]);
     if (!claim) return err(404, 'Claim not found');
-    const { status, note = null, internal = false } = JSON.parse(String(init.body ?? '{}'));
+    // Same contract as the backend: { status, expectedStatus, note }; note is always internal.
+    const { status, expectedStatus, note = null } = JSON.parse(String(init.body ?? '{}'));
     if (typeof status !== 'string') return err(400, 'status is required');
+    if (expectedStatus !== claim.status) {
+      return json(409, { success: false, error: 'The claim status changed since you read it', currentStatus: claim.status });
+    }
+    if (!nextStatuses(claim.status).includes(status)) return err(400, `Transition ${claim.status} -> ${status} is not allowed`);
+    if (typeof note === 'string' && note.length > INTERNAL_NOTE_MAX) return err(400, `note must be ${INTERNAL_NOTE_MAX} characters or fewer`);
     claim.status = status;
     claim.updatedAt = new Date().toISOString();
-    claim.events.push({ id: `e${++eventSeq}`, status, title: '', note, internal: Boolean(internal), createdAt: claim.updatedAt });
+    claim.events.push({ id: `e${++eventSeq}`, status, title: '', note: note || null, internal: Boolean(note), createdAt: claim.updatedAt });
     return json(200, { success: true, data: structuredClone(claim) });
   }
 

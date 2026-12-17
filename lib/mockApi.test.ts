@@ -7,6 +7,7 @@ let token = '';
 const call = (path: string, init: RequestInit = {}, auth = true) =>
   mockFetch(`${API}${path}`, { ...init, headers: { ...(init.headers ?? {}), ...(auth ? { Authorization: `Bearer ${token}` } : {}) } });
 const body = async (r: Response) => r.json();
+const body_ = body;
 
 beforeEach(async () => {
   resetMockApi();
@@ -76,11 +77,26 @@ describe('mock API: claims', () => {
     expect((await call(`/claims/${claim.id}/attachments/nope/url`)).status).toBe(404);
   });
 
-  it('PATCH status changes the status and adds an (internal) event to the history', async () => {
-    const r = await call('/claims/ARTS-000001/status', {
-      method: 'PATCH',
-      body: JSON.stringify({ status: 'awaitingYou', note: 'QA note', internal: true }),
-    });
+  const patch = (id: string, body: object) => call(`/claims/${id}/status`, { method: 'PATCH', body: JSON.stringify(body) });
+
+  it('PATCH with a wrong or missing expectedStatus -> 409 with the real currentStatus', async () => {
+    for (const body of [{ status: 'settled', expectedStatus: 'open' }, { status: 'settled' }]) {
+      const r = await patch('ARTS-000001', body);
+      expect(r.status).toBe(409);
+      expect(await body_(r)).toMatchObject({ success: false, currentStatus: 'inReview' });
+    }
+  });
+
+  it('PATCH rejects a transition the backend does not allow', async () => {
+    expect((await patch('ARTS-000002', { status: 'closed', expectedStatus: 'open' })).status).toBe(400);
+  });
+
+  it('a note over 2000 characters is rejected', async () => {
+    expect((await patch('ARTS-000001', { status: 'settled', expectedStatus: 'inReview', note: 'x'.repeat(2001) })).status).toBe(400);
+  });
+
+  it('PATCH status changes the status and stores the note as an internal event', async () => {
+    const r = await patch('ARTS-000001', { status: 'awaitingYou', expectedStatus: 'inReview', note: 'QA note' });
     expect((await body(r)).data.status).toBe('awaitingYou');
     const claim = (await body(await call('/claims/ARTS-000001'))).data;
     expect(claim.status).toBe('awaitingYou');
