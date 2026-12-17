@@ -1,7 +1,7 @@
-# Claims API contract (assumed — to be built in the backend repo)
+# Claims API contract
 
-The frontend (`lib/claims.ts`) is written against this contract. Nothing here exists yet.
-Field keys and the per-type schema live in `lib/claims.config.ts`; the backend must validate the same rules.
+Live source of truth: [Swagger](https://admin-webapp-backend.onrender.com/api-docs).
+The list, detail and status change follow that spec. The wizard still does not submit (`CLAIMS_SUBMIT_ENABLED` is false); the POST body below is the old placeholder, not Swagger `ClaimForm`.
 
 ## Endpoints (all authenticated, same `Bearer` auth as `/users`)
 
@@ -32,10 +32,10 @@ Server must:
 - Response `201 { success: true, data: Claim }`.
 
 ### `PATCH /claims/:id/status` — confirmed (backend Swagger, `/api-docs`)
-Body: `{ "status": "<ClaimStatus>", "note"?: string, "internal"?: boolean }`. The frontend only sends `status`.
-- ARTS only (`SUPER_ADMIN`); 403 otherwise. Creates a timeline event. Returns `{ success, data: Claim }`.
-- Statuses: `open | inReview | awaitingYou | settled | closed` (same ids as `CLAIM_STATUSES`).
-- Errors: non-2xx with `{ message }`.
+Body: `{ "status": "<ClaimStatus>", "expectedStatus": "<ClaimStatus>" }`. `expectedStatus` is the status last read. The frontend does not send `note`.
+- ARTS only (`SUPER_ADMIN`); 403 otherwise. Returns `{ success, data: Claim }`.
+- Allowed moves: `open → inReview`; `inReview → awaitingYou | settled | closed`; `awaitingYou → inReview | settled | closed`; `settled → closed`; `closed` has none.
+- A stale `expectedStatus` returns 409 with `currentStatus`. Internal notes are not returned to airline clients.
 
 ### `GET /claims/:id` — confirmed (backend Swagger)
 Used by the detail page and by the post-change refresh. 403 access denied, 404 not found.
@@ -59,5 +59,5 @@ Concurrent POSTs produce unique `claimNumber`s; same `Idempotency-Key` returns o
 
 ## Incident-date range on `GET /claims` — confirmed (backend Swagger)
 `dateFrom` / `dateTo` (`YYYY-MM-DD`). The portal sends them from the `from` / `to` URL params.
-- The Swagger does not describe them. Assumed (to confirm with backend): inclusive, applied to `lossDate`, claims without `lossDate` excluded, `dateFrom > dateTo` => 400.
+- Swagger documents `dateFrom` and `dateTo`. Assumed (the spec does not spell out the comparison): inclusive, applied to `lossDate`, claims without `lossDate` excluded, `dateFrom > dateTo` => 400.
 - Swagger `ClaimListResponse` documents `{ success, data, count, page, pageSize, totalPages }`; the portal is built on it. The endpoint description also says airline users get cursor pagination (`cursor`, `limit`), but no cursor response shape is documented, so it is not implemented. Ask backend to document it if airline users need paging.

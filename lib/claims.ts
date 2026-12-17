@@ -2,7 +2,7 @@
 import { fetchWithAuth } from './auth';
 import { supabase } from './supabase';
 import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, type ClaimType } from './claims.config';
-import type { ListClaimsParams, ListClaimsResponse } from './claims.logic';
+import { safeStorageFileName, type ListClaimsParams, type ListClaimsResponse } from './claims.logic';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -41,15 +41,32 @@ export interface Claim {
   updatedAt: string;
 }
 
+/** Swagger uses `error` on validation failures and `currentStatus` on a stale status update. */
+export class ClaimStatusConflictError extends Error {
+  currentStatus: string | null;
+  constructor(currentStatus: string | null) {
+    super('Someone else updated this claim.');
+    this.name = 'ClaimStatusConflictError';
+    this.currentStatus = currentStatus;
+  }
+}
+
 async function fail(response: Response, fallback: string): Promise<never> {
   const error = await response.json().catch(() => ({}));
-  throw new Error(error.message || fallback);
+  const message = typeof error.message === 'string' ? error.message : typeof error.error === 'string' ? error.error : '';
+  throw new Error(message || fallback);
+}
+
+function conflictStatus(body: { currentStatus?: unknown; data?: { currentStatus?: unknown; status?: unknown } } | null): string | null {
+  const candidates = [body?.currentStatus, body?.data?.currentStatus, body?.data?.status];
+  const found = candidates.find((v) => typeof v === 'string');
+  return typeof found === 'string' ? found : null;
 }
 
 export const claimsService = {
   /**
    * GET /claims (backend Swagger): server-side filters + paging. Airline users only get their airline;
-   * `airlineId` is honoured for SUPER_ADMIN only. Date range is not supported by the backend yet.
+   * `airlineId` is honoured for SUPER_ADMIN only. `dateFrom`/`dateTo` filter the incident date.
    */
   async list(params: ListClaimsParams, signal?: AbortSignal): Promise<ListClaimsResponse<Claim>> {
     const qs = new URLSearchParams();
@@ -70,13 +87,17 @@ export const claimsService = {
     return { ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type };
   },
 
-  // PATCH /claims/:id/status { status } — confirmed in the backend Swagger (SUPER_ADMIN only, enforced server-side).
+  // PATCH /claims/:id/status { status, expectedStatus } — Swagger requires both (SUPER_ADMIN only).
   /** Returns the status the backend saved (from the response's claim), or null if the response has none. */
-  async updateStatus(id: string, status: string): Promise<string | null> {
+  async updateStatus(id: string, status: string, expectedStatus: string): Promise<string | null> {
     const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, expectedStatus }),
     });
+    if (response.status === 409) {
+      const body = await response.json().catch(() => null);
+      throw new ClaimStatusConflictError(conflictStatus(body));
+    }
     if (!response.ok) await fail(response, 'Failed to update claim status');
     const body = await response.json().catch(() => null);
     return typeof body?.data?.status === 'string' ? body.data.status : null;
@@ -109,7 +130,7 @@ export const claimsService = {
     onProgress?: (done: number, total: number) => void,
   ): Promise<ClaimAttachment[]> {
     const jobs = (Object.entries(files) as ['photos' | 'other_files', File[]][]).flatMap(([fieldKey, list]) =>
-      list.map((file, i) => ({ fieldKey, file, path: `${requestId}/${fieldKey}/${i}-${file.name.replace(/[^\w.-]/g, '_')}` })),
+      list.map((file, i) => ({ fieldKey, file, path: `${requestId}/${fieldKey}/${i}-${safeStorageFileName(file.name)}` })),
     );
     const uploaded: string[] = [];
     const result: ClaimAttachment[] = [];

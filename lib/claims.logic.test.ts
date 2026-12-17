@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CLAIM_SCHEMAS, CLAIM_TYPES, type ClaimType } from './claims.config';
 import {
-  buildClaimData, buildClaimNumber, buildHistory, canAccessClaim, canViewAllClaims, isValidClaimNumber,
+  allowedStatusTransitions, buildClaimData, buildClaimNumber, buildHistory, canAccessClaim, canViewAllClaims,
+  formValuesDiffer, isValidClaimNumber, safeStorageFileName,
   validateAll, validateFile, validateStep, visibleFields, type Values,
 } from './claims.logic';
 
@@ -126,6 +127,35 @@ describe('permissions', () => {
     expect(canAccessClaim({ role: 'ADMIN', airlineId: 'a' }, { airlineId: 'b' })).toBe(false);
     expect(canAccessClaim({ role: 'SUPER_ADMIN' }, { airlineId: 'b' })).toBe(true);
     expect(canAccessClaim(null, { airlineId: 'b' })).toBe(false);
+    expect(canAccessClaim({ role: 'ADMIN', airlineId: 'a' }, { airline: { id: 'a' } })).toBe(true);
+    expect(canAccessClaim({ role: 'ADMIN', airlineId: 'a' }, { airline: { id: 'b' } })).toBe(false);
+  });
+});
+
+describe('allowedStatusTransitions', () => {
+  it('follows the swagger graph and stops at closed', () => {
+    expect(allowedStatusTransitions('open')).toEqual(['inReview']);
+    expect(allowedStatusTransitions('inReview')).toEqual(['awaitingYou', 'settled', 'closed']);
+    expect(allowedStatusTransitions('awaitingYou')).toEqual(['inReview', 'settled', 'closed']);
+    expect(allowedStatusTransitions('settled')).toEqual(['closed']);
+    expect(allowedStatusTransitions('closed')).toEqual([]);
+    expect(allowedStatusTransitions('nope')).toEqual([]);
+  });
+});
+
+describe('formValuesDiffer', () => {
+  it('ignores trim-only changes and notices real edits', () => {
+    expect(formValuesDiffer({ email: ' a@b.co ' }, { email: 'a@b.co' })).toBe(false);
+    expect(formValuesDiffer({ email: 'a@b.co', phone: '1' }, { email: 'a@b.co' })).toBe(true);
+  });
+});
+
+describe('safeStorageFileName', () => {
+  it('keeps a normal name and drops path traversal', () => {
+    expect(safeStorageFileName('winglet.jpg')).toBe('winglet.jpg');
+    expect(safeStorageFileName('../../secret')).toBe('secret');
+    expect(safeStorageFileName('..')).toBe('file');
+    expect(safeStorageFileName('a..b.png')).toBe('a.b.png');
   });
 });
 
