@@ -24,5 +24,10 @@ describe('claimFormRows', () => {
   it('keeps false booleans', () =>
     expect(claimFormRows({ legalAction: false }, [])).toEqual([{ label: 'Legal action', value: false }]));
 
+  it('keeps numbers and skips arrays/objects (e.g. attachment metadata) so rendering never crashes', () => {
+    const form = { amount: 5, photos: [{ name: 'a.jpg' }], meta: { a: 1 } };
+    expect(claimFormRows(form, [])).toEqual([{ label: 'Amount', value: '5' }]);
+  });
+
   it('handles a missing form', () => expect(claimFormRows(null, known)).toEqual([]));
 });

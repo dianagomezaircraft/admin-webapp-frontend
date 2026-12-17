@@ -9,8 +9,11 @@ export function safeReturnUrl(value: string | null | undefined, origin: string):
   try {
     if (UNSAFE.test(value) || UNSAFE.test(decodeURIComponent(value))) return DEFAULT_AFTER_LOGIN;
     const url = new URL(value, origin);
-    if (url.origin !== origin || url.pathname.startsWith('/auth/')) return DEFAULT_AFTER_LOGIN;
-    return url.pathname + url.search + url.hash;
+    // Validate the normalized result too: dot segments ('/.//evil.com') collapse into a protocol-relative '//evil.com'.
+    const result = url.pathname + url.search + url.hash;
+    if (url.origin !== origin || url.pathname.startsWith('/auth/') || url.pathname.startsWith('//')) return DEFAULT_AFTER_LOGIN;
+    if (new URL(result, origin).origin !== origin) return DEFAULT_AFTER_LOGIN;
+    return result;
   } catch {
     return DEFAULT_AFTER_LOGIN;
   }

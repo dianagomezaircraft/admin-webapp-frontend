@@ -14,17 +14,7 @@ import { claimsService, type Claim } from '@/lib/claims';
 import { authService } from '@/lib/auth';
 import { buildHistory, buildStatusUpdate, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
 import { CLAIM_DETAIL_FIELDS, CLAIM_STATUSES, CLAIM_TYPES } from '@/lib/claims.config';
-
-// Same-tab anchor click: not blocked as a popup after the await (Safari), and the file is served by storage directly.
-function openDownload(url: string, name: string) {
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.rel = 'noopener';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-}
+import { openSignedDownload } from '@/lib/download';
 
 const SHOWN_ELSEWHERE = ['time', 'date', 'airline', 'type'];
 
@@ -106,12 +96,13 @@ export default function ClaimDetailPage() {
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
   // The signed URL expires, so it is requested on every click and never kept.
-  const download = async (attachmentId: string, name: string) => {
+  // The new tab is opened inside the click (before any await) so Safari does not block it.
+  const download = async (attachmentId: string) => {
     if (downloading || !claim) return;
     setDownloading(attachmentId);
     setDownloadError(null);
     try {
-      openDownload(await claimsService.getAttachmentUrl(claim.id, attachmentId), name);
+      await openSignedDownload(() => claimsService.getAttachmentUrl(claim.id, attachmentId));
     } catch {
       setDownloadError(attachmentId);
     } finally {
@@ -273,7 +264,7 @@ export default function ClaimDetailPage() {
                     <Paperclip className="w-4 h-4 text-gray-400" />
                     <button
                       type="button"
-                      onClick={() => download(a.id, a.name)}
+                      onClick={() => download(a.id)}
                       disabled={downloading === a.id}
                       className="text-blue-600 hover:underline disabled:opacity-60 text-left"
                     >

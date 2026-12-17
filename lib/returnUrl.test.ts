@@ -10,7 +10,8 @@ describe('safeReturnUrl', () => {
     expect(safeReturnUrl(v, origin)).toBe(v));
 
   it.each([null, undefined, '', 'dashboard', '//evil.com', '/\\evil.com', '/\\/evil.com', 'https://evil.com/x',
-    'javascript:alert(1)', '/%0d%0aevil', ' /dashboard', 'https://portal.test.evil.com/', '/dash\tboard'])('rejects %s', (v) =>
+    'javascript:alert(1)', '/%0d%0aevil', ' /dashboard', 'https://portal.test.evil.com/', '/dash\tboard',
+    '/.//evil.com', '/%2e//evil.com', '/a/..//evil.com', '/..//evil.com'])('rejects %s', (v) =>
     expect(safeReturnUrl(v as string, origin)).toBe('/dashboard'));
 
   it('returns path+search+hash, never an absolute URL', () =>

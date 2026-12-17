@@ -285,19 +285,27 @@ export function humanizeKey(key: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-type FormValue = string | boolean | null | undefined;
+/** Only displayable values: non-empty strings, booleans and finite numbers (as text). Arrays/objects are dropped. */
+function displayValue(v: unknown): string | boolean | null {
+  if (typeof v === 'string') return v === '' ? null : v;
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  return null;
+}
 
-/** Known fields first (config order), then any other key the client sent; empty values and `skip` keys are dropped. */
+/**
+ * Known fields first (config order), then any other key the client sent; empty values and `skip` keys are dropped.
+ * The backend shape is not guaranteed, so non-primitive values (e.g. attachment metadata) are skipped, never rendered.
+ */
 export function claimFormRows(
-  form: Record<string, FormValue> | null | undefined,
+  form: Record<string, unknown> | null | undefined,
   known: { key: string; label: string }[],
   skip: string[] = [],
 ): { label: string; value: string | boolean }[] {
   if (!form) return [];
-  const hasValue = (v: FormValue): v is string | boolean => v !== null && v !== undefined && v !== '';
   const knownKeys = new Set(known.map((f) => f.key));
   const extras = Object.keys(form).filter((k) => !knownKeys.has(k) && !skip.includes(k)).map((key) => ({ key, label: humanizeKey(key) }));
   return [...known.filter((f) => !skip.includes(f.key)), ...extras]
-    .map((f) => ({ label: f.label, value: form[f.key] }))
-    .filter((r): r is { label: string; value: string | boolean } => hasValue(r.value));
+    .map((f) => ({ label: f.label, value: displayValue(form[f.key]) }))
+    .filter((r): r is { label: string; value: string | boolean } => r.value !== null);
 }
