@@ -1,4 +1,6 @@
 // lib/auth.ts
+import { loginUrlFor } from './returnUrl';
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
 export interface LoginCredentials {
@@ -35,6 +37,12 @@ export interface AuthResponse {
 export interface RefreshTokenResponse {
   accessToken: string;
   user: User;
+}
+
+/** Sends the browser to login, remembering the current page so login can return to it. */
+export function redirectToLogin(): void {
+  if (typeof window === 'undefined') return;
+  window.location.href = loginUrlFor(window.location.pathname + window.location.search);
 }
 
 // Queue to store pending requests while refreshing token
@@ -168,9 +176,7 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
     if (!refreshToken) {
       // No refresh token, logout and redirect
       await authService.logout();
-      if (typeof window !== 'undefined') {
-        window.location.href = '/auth/login';
-      }
+      redirectToLogin();
       throw new Error('No refresh token available');
     }
 
@@ -222,9 +228,7 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
       processQueue(error as Error, null);
       await authService.logout();
       
-      if (typeof window !== 'undefined') {
-        window.location.href = '/auth/login';
-      }
+      redirectToLogin();
       
       throw error;
     } finally {
