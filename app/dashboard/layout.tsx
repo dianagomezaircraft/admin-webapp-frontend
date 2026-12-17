@@ -15,6 +15,7 @@ import {
   MessageSquare,
   BookCopy,
   Heart,
+  FileWarning,
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { authService, User } from '@/lib/auth';
@@ -25,6 +26,7 @@ const navigation = [
   { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
   { name: 'Airlines', href: '/dashboard/airlines', icon: Plane },
   { name: 'Users', href: '/dashboard/users', icon: Users },
+  { name: 'Claims', href: '/dashboard/claims', icon: FileWarning },
   { name: 'Contacts', href: '/dashboard/contacts', icon: MessageSquare },
   { name: 'Manuals', href: '/dashboard/manuals', icon: BookOpen },
   { name: 'Settings', href: '/dashboard/settings', icon: Settings },
@@ -213,7 +215,7 @@ export default function DashboardLayout({
           
           <div className="flex-1 lg:flex-none">
             <h1 className="text-xl font-semibold text-gray-900">
-              {navigation.find(item => pathname.startsWith(item.href))?.name || 'Dashboard'}
+              {[...navigation].reverse().find((item) => pathname === item.href || pathname.startsWith(item.href + '/'))?.name || 'Dashboard'}
             </h1>
           </div>
 
