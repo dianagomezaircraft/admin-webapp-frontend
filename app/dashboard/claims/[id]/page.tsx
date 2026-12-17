@@ -8,10 +8,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { ClaimHistory } from '@/components/claims/ClaimHistory';
-import { claimsService, type Claim } from '@/lib/claims';
-import { authService } from '@/lib/auth';
-import { buildHistory, canViewAllClaims, statusLabel } from '@/lib/claims.logic';
-import { CLAIM_DETAIL_FIELDS, CLAIM_STATUSES, CLAIM_TYPES } from '@/lib/claims.config';
+import { ClaimStatusConflictError, claimsService, type Claim } from '@/lib/claims';
+import { authService, type User } from '@/lib/auth';
+import { allowedStatusTransitions, buildHistory, canAccessClaim, canViewAllClaims, statusLabel } from '@/lib/claims.logic';
+import { CLAIM_DETAIL_FIELDS, CLAIM_TYPES } from '@/lib/claims.config';
 
 const show = (v: string | boolean | null | undefined) => (typeof v === 'boolean' ? (v ? 'Yes' : 'No') : v);
 
@@ -63,7 +63,9 @@ export default function ClaimDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [canViewAll, setCanViewAll] = useState(false);
+  const [viewer, setViewer] = useState<User | null>(null);
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
+  const [conflictMessage, setConflictMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [refreshWarning, setRefreshWarning] = useState(false);
@@ -74,14 +76,36 @@ export default function ClaimDetailPage() {
   }, []);
 
   const confirmStatus = async () => {
-    if (saving || !pendingStatus) return; // no double submit
+    const expectedStatus = claim?.status;
+    if (saving || !pendingStatus || !expectedStatus) return; // no double submit
     setSaving(true);
     setStatusError(null);
+    setConflictMessage(null);
     try {
       // Update badge/select right away from the PATCH response; the GET below fills in the History.
-      const saved = await claimsService.updateStatus(id, pendingStatus);
+      const saved = await claimsService.updateStatus(id, pendingStatus, expectedStatus);
       setClaim((c) => (c ? { ...c, status: saved ?? pendingStatus } : c));
-    } catch {
+    } catch (err) {
+      if (err instanceof ClaimStatusConflictError) {
+        const current = err.currentStatus;
+        if (current) setClaim((c) => (c ? { ...c, status: current } : c));
+        setConflictMessage(
+          current
+            ? `Someone else updated this claim. It is now ${statusLabel(current).label}.`
+            : 'Someone else updated this claim. Reload and try again.',
+        );
+        setSaving(false);
+        closeModal();
+        if (current) {
+          try {
+            const fresh = await claimsService.getById(id);
+            if (fresh) setClaim(fresh);
+          } catch {
+            setRefreshWarning(true);
+          }
+        }
+        return;
+      }
       setStatusError("We couldn't update the status. Please try again.");
       setSaving(false);
       return;
@@ -101,7 +125,9 @@ export default function ClaimDetailPage() {
     claimsService
       .getById(id)
       .then((c) => {
-        setCanViewAll(canViewAllClaims(authService.getUser()));
+        const user = authService.getUser();
+        setViewer(user);
+        setCanViewAll(canViewAllClaims(user));
         setClaim(c);
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load claim'))
@@ -122,7 +148,9 @@ export default function ClaimDetailPage() {
     </Link>
   );
 
-  if (error || !claim) {
+  const airlineId = claim?.airline?.id;
+  const hidden = !!claim && !!viewer && !!airlineId && !canAccessClaim(viewer, claim);
+  if (error || !claim || hidden) {
     return (
       <div className="space-y-4">
         {back}
@@ -146,8 +174,10 @@ export default function ClaimDetailPage() {
     ...CLAIM_DETAIL_FIELDS.map((f) => ({ label: f.label, value: show(claim.form?.[f.key]) })),
   ].filter((r) => r.value !== null && r.value !== undefined && r.value !== '');
 
-  // Internal notes are for ARTS only; the backend should also filter them for airline users.
-  const events = buildHistory(claim.events.filter((e) => canViewAll || !e.internal));
+  // Swagger hides internal notes from airline users. This filter is a second check if one still arrives.
+  const events = buildHistory((claim.events ?? []).filter((e) => canViewAll || !e.internal));
+  const attachments = claim.attachments ?? [];
+  const nextStatuses = allowedStatusTransitions(claim.status);
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -165,13 +195,21 @@ export default function ClaimDetailPage() {
             <select
               id="claim-status"
               value={claim.status}
-              disabled={saving}
+              disabled={saving || nextStatuses.length === 0}
               onChange={(e) => e.target.value !== claim.status && setPendingStatus(e.target.value)}
-              className="px-3 py-1.5 border border-gray-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="px-3 py-1.5 border border-gray-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50"
             >
-              {!CLAIM_STATUSES.some((s) => s.id === claim.status) && <option value={claim.status}>{st.label}</option>}
-              {CLAIM_STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+              <option value={claim.status}>{st.label}</option>
+              {nextStatuses.map((statusId) => (
+                <option key={statusId} value={statusId}>{statusLabel(statusId).label}</option>
+              ))}
             </select>
+          </div>
+        )}
+        {conflictMessage && (
+          <div role="alert" className="mt-3 flex items-start space-x-2 bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded text-sm">
+            <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+            <span className="flex-1">{conflictMessage}</span>
           </div>
         )}
         {refreshWarning && (
@@ -201,14 +239,18 @@ export default function ClaimDetailPage() {
       <Card>
         <CardHeader><CardTitle>Attachments</CardTitle></CardHeader>
         <CardContent>
-          {claim.attachments.length === 0 ? (
+          {attachments.length === 0 ? (
             <p className="text-sm text-gray-600">No attachments</p>
           ) : (
             <ul className="space-y-2">
-              {claim.attachments.map((a) => (
+              {attachments.map((a) => (
                 <li key={a.id} className="flex items-center gap-2 text-sm">
                   <Paperclip className="w-4 h-4 text-gray-400" />
-                  <a href={a.url} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">{a.name}</a>
+                  {a.url ? (
+                    <a href={a.url} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">{a.name}</a>
+                  ) : (
+                    <span>{a.name}</span>
+                  )}
                   <span className="text-gray-500">{a.sizeLabel}</span>
                 </li>
               ))}

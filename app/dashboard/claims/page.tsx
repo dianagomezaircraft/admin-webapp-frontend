@@ -13,6 +13,7 @@ import { airlinesService, type Airline } from '@/lib/airlines';
 import { authService } from '@/lib/auth';
 import {
   canViewAllClaims,
+  hasClaimFilters,
   parseClaimFilters,
   serializeClaimFilters,
   toApiParams,
@@ -148,7 +149,7 @@ function ClaimsList() {
   const data = current?.data;
   const error = failedAirlines ? airlinesError?.message : current?.error;
   const loading = !error && !data;
-  const hasFilters = !!(filters.q || filters.type || filters.status || (airlineCode && airlineFound));
+  const hasFilters = hasClaimFilters(filters, !!(airlineCode && airlineFound));
 
   const retry = () => (failedAirlines ? setAirlinesAttempt((n) => n + 1) : setClaimsAttempt((n) => n + 1));
   const clearFilters = () => {

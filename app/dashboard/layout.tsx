@@ -215,7 +215,7 @@ export default function DashboardLayout({
           
           <div className="flex-1 lg:flex-none">
             <h1 className="text-xl font-semibold text-gray-900">
-              {navigation.find(item => pathname.startsWith(item.href))?.name || 'Dashboard'}
+              {[...navigation].reverse().find((item) => pathname === item.href || pathname.startsWith(item.href + '/'))?.name || 'Dashboard'}
             </h1>
           </div>
 
