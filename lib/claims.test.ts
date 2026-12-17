@@ -71,3 +71,10 @@ describe('claimsService.getAttachmentUrl', () => {
     await expect(claimsService.getAttachmentUrl('c', 'a')).rejects.toThrow('Expired');
   });
 });
+
+describe('backend error format', () => {
+  it('shows the backend "error" field (the real API uses it instead of "message")', async () => {
+    fetchWithAuth.mockResolvedValue({ ok: false, json: async () => ({ success: false, error: 'Claims module is disabled' }) });
+    await expect(claimsService.getById('abc')).rejects.toThrow('Claims module is disabled');
+  });
+});

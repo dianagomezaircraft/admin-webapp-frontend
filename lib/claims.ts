@@ -43,7 +43,8 @@ export interface Claim {
 
 async function fail(response: Response, fallback: string): Promise<never> {
   const error = await response.json().catch(() => ({}));
-  throw new Error(error.message || fallback);
+  // The backend sends `{ success: false, error }`; `message` is kept for other error shapes.
+  throw new Error((typeof error.error === 'string' && error.error) || error.message || fallback);
 }
 
 // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.

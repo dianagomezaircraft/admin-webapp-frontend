@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Plane } from 'lucide-react';
 import { authService } from '@/lib/auth';
 import { safeReturnUrl } from '@/lib/returnUrl';
+import { MockModeBanner } from '@/components/MockModeBanner';
 
 // Only an internal portal path is accepted as returnUrl; anything else goes to the dashboard (no open redirect).
 const afterLoginTarget = () =>
@@ -71,6 +72,8 @@ export default function LoginPage() {
   }, [router]);
 
   return (
+    <>
+    <MockModeBanner />
     <div className="flex min-h-screen items-center justify-center px-4">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
@@ -144,5 +147,6 @@ export default function LoginPage() {
         </p>
       </div>
     </div>
+    </>
   );
 }

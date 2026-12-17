@@ -20,6 +20,7 @@ import {
 import { useState, useEffect } from 'react';
 import { authService, User } from '@/lib/auth';
 import { loginUrlFor } from '@/lib/returnUrl';
+import { MockModeBanner } from '@/components/MockModeBanner';
 
 
 
@@ -243,6 +244,8 @@ export default function DashboardLayout({
             )}
           </div>
         </header>
+
+        <MockModeBanner />
 
         {/* Page content */}
         <main className="flex-1 overflow-y-auto p-6 lg:p-8">

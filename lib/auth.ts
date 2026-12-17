@@ -39,6 +39,16 @@ export interface RefreshTokenResponse {
   user: User;
 }
 
+/** Dummy-data mode for QA/demo (NEXT_PUBLIC_USE_MOCK_API=true): every API call is answered by lib/mockApi. */
+export const isMockApi = () => process.env.NEXT_PUBLIC_USE_MOCK_API === 'true';
+
+/** All portal API calls go through here, so the dummy backend can stand in for the real one. */
+async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  if (!isMockApi()) return fetch(url, init);
+  const { mockFetch } = await import('./mockApi'); // loaded only in mock mode
+  return mockFetch(url, init);
+}
+
 /** Sends the browser to login, remembering the current page so login can return to it. */
 export function redirectToLogin(): void {
   if (typeof window === 'undefined') return;
@@ -65,7 +75,7 @@ const processQueue = (error: Error | null, token: string | null = null) => {
 
 export const authService = {
   async login(credentials: LoginCredentials): Promise<AuthResponse> {
-    const response = await fetch(`${API_URL}/auth/login`, {
+    const response = await apiFetch(`${API_URL}/auth/login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -75,7 +85,7 @@ export const authService = {
 
     if (!response.ok) {
       const error = await response.json();
-      throw new Error(error.message || 'Login failed');
+      throw new Error((typeof error.error === 'string' && error.error) || error.message || 'Login failed');
     }
 
     const data: AuthResponse = await response.json();
@@ -89,7 +99,7 @@ export const authService = {
   },
 
   async refreshToken(refreshToken: string): Promise<RefreshTokenResponse> {
-    const response = await fetch(`${API_URL}/auth/refresh`, {
+    const response = await apiFetch(`${API_URL}/auth/refresh`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -111,7 +121,7 @@ export const authService = {
     // Call backend logout endpoint if refresh token is provided
     if (tokenToUse) {
       try {
-        await fetch(`${API_URL}/auth/logout`, {
+        await apiFetch(`${API_URL}/auth/logout`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -167,7 +177,7 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
     ...(token && { Authorization: `Bearer ${token}` }),
   };
 
-  let response = await fetch(url, { ...options, headers });
+  let response = await apiFetch(url, { ...options, headers });
 
   // If token expired (401), try to refresh it
   if (response.status === 401) {
@@ -220,7 +230,7 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
         'Content-Type': 'application/json',
         Authorization: `Bearer ${newAuth.accessToken}`,
       };
-      response = await fetch(url, { ...options, headers: retryHeaders });
+      response = await apiFetch(url, { ...options, headers: retryHeaders });
 
       return response;
     } catch (error) {
