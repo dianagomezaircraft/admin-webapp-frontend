@@ -276,3 +276,28 @@ export function toApiParams(f: ClaimFilters, airlines: { id: string; code: strin
   if (airlineId) params.airlineId = airlineId;
   return params;
 }
+
+// ---- Detail page: every field the client sent ----
+
+/** `thirdPartyFoo` / `other_files` -> "Third party foo" / "Other files" (label for fields without one in config). */
+export function humanizeKey(key: string): string {
+  const words = key.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim().toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+type FormValue = string | boolean | null | undefined;
+
+/** Known fields first (config order), then any other key the client sent; empty values and `skip` keys are dropped. */
+export function claimFormRows(
+  form: Record<string, FormValue> | null | undefined,
+  known: { key: string; label: string }[],
+  skip: string[] = [],
+): { label: string; value: string | boolean }[] {
+  if (!form) return [];
+  const hasValue = (v: FormValue): v is string | boolean => v !== null && v !== undefined && v !== '';
+  const knownKeys = new Set(known.map((f) => f.key));
+  const extras = Object.keys(form).filter((k) => !knownKeys.has(k) && !skip.includes(k)).map((key) => ({ key, label: humanizeKey(key) }));
+  return [...known.filter((f) => !skip.includes(f.key)), ...extras]
+    .map((f) => ({ label: f.label, value: form[f.key] }))
+    .filter((r): r is { label: string; value: string | boolean } => hasValue(r.value));
+}

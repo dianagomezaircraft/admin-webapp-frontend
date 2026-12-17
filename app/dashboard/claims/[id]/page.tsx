@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { notFound, useParams } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, ArrowLeft, Loader2, Lock, Paperclip, X } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
@@ -12,7 +12,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { ClaimHistory } from '@/components/claims/ClaimHistory';
 import { claimsService, type Claim } from '@/lib/claims';
 import { authService } from '@/lib/auth';
-import { buildHistory, buildStatusUpdate, canChangeClaimStatus, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
+import { buildHistory, buildStatusUpdate, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
 import { CLAIM_DETAIL_FIELDS, CLAIM_STATUSES, CLAIM_TYPES } from '@/lib/claims.config';
 
 // Same-tab anchor click: not blocked as a popup after the await (Safari), and the file is served by storage directly.
@@ -25,6 +25,8 @@ function openDownload(url: string, name: string) {
   link.click();
   link.remove();
 }
+
+const SHOWN_ELSEWHERE = ['time', 'date', 'airline', 'type'];
 
 const show = (v: string | boolean | null | undefined) => (typeof v === 'boolean' ? (v ? 'Yes' : 'No') : v);
 
@@ -178,13 +180,16 @@ export default function ClaimDetailPage() {
     </Link>
   );
 
+  // GET returned 404/403: real 404 page (not-found.tsx next to this page).
+  if (!error && !claim) notFound();
+
   if (error || !claim) {
     return (
       <div className="space-y-4">
         {back}
         <Card className="border-red-200 bg-red-50">
           <CardContent className="p-6">
-            <p className="text-red-800">{error ?? 'Claim not found'}</p>
+            <p className="text-red-800">{error}</p>
           </CardContent>
         </Card>
       </div>
@@ -199,7 +204,8 @@ export default function ClaimDetailPage() {
       label: 'Date and time of incident',
       value: claim.lossDate ? `${new Date(claim.lossDate).toLocaleDateString(undefined, { timeZone: 'UTC' })}${time ? ' ' + time : ''}` : null,
     },
-    ...CLAIM_DETAIL_FIELDS.map((f) => ({ label: f.label, value: show(claim.form?.[f.key]) })),
+    // Every field the client sent; those already shown above (airline, date, time, type) are skipped.
+    ...claimFormRows(claim.form, CLAIM_DETAIL_FIELDS, SHOWN_ELSEWHERE).map((r) => ({ label: r.label, value: show(r.value) })),
   ].filter((r) => r.value !== null && r.value !== undefined && r.value !== '');
 
   // Internal notes are for ARTS only; the backend also strips them for airline users.
