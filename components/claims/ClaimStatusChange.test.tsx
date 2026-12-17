@@ -30,13 +30,21 @@ describe('ClaimStatusChange', () => {
     expect((screen.getByLabelText('Status') as HTMLSelectElement).disabled).toBe(true);
   });
 
-  it('note is marked ARTS-only, limited to 2000 characters, with a counter', () => {
+  it('note is marked ARTS-only, with a 2000 counter', () => {
     setup();
     choose('settled');
     expect(screen.getByText(/Only visible to ARTS/)).toBeTruthy();
-    expect(noteBox().maxLength).toBe(2000);
     fireEvent.change(noteBox(), { target: { value: 'abc' } });
     expect(screen.getByText('3 / 2000')).toBeTruthy();
+  });
+
+  it('a note over the limit is never cut silently: text kept, counter flagged', () => {
+    setup();
+    choose('settled');
+    expect(noteBox().maxLength).toBe(-1); // no maxLength: the browser would truncate a paste without telling the user
+    fireEvent.change(noteBox(), { target: { value: 'x'.repeat(2001) } });
+    expect(noteBox().value).toHaveLength(2001);
+    expect(screen.getByText('2001 / 2000').className).toContain('text-red');
   });
 
   it('a pasted note over 2000 characters is not sent', async () => {
@@ -81,6 +89,17 @@ describe('ClaimStatusChange', () => {
     rerender(<ClaimStatusChange claimNumber="ARTS-000001" currentStatus="awaitingYou" submit={submit} onConflict={onConflict} />);
     confirm();
     await waitFor(() => expect(submit).toHaveBeenLastCalledWith({ status: 'settled', expectedStatus: 'awaitingYou', note: 'Keep me' }));
+  });
+
+  it('409 with an unknown body shape: conflict message (not the generic one), page asked to reload, note kept', async () => {
+    const onConflict = vi.fn().mockResolvedValue(undefined);
+    setup({ submit: vi.fn().mockRejectedValue(new StatusConflictError(null)), onConflict });
+    choose('settled');
+    fireEvent.change(noteBox(), { target: { value: 'Keep me' } });
+    confirm();
+    expect((await screen.findByRole('alert')).textContent).toContain('Another user already changed the status');
+    expect(onConflict).toHaveBeenCalledWith(null);
+    expect(noteBox().value).toBe('Keep me');
   });
 
   it('double click on Confirm sends one request', async () => {

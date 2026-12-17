@@ -55,8 +55,10 @@ describe.skipIf(!configured)('internal note is never returned to the airline cli
     expect(detail.text).not.toContain(marker);
     expect((detail.json.data.events ?? []).some((e: { internal?: boolean }) => e.internal)).toBe(false);
 
-    const list = await api(env.airline!, '/claims?pageSize=100');
+    // Search by number so the claim is surely in the response (otherwise "not contained" would prove nothing).
+    const list = await api(env.airline!, `/claims?pageSize=100&q=${encodeURIComponent(arts.json.data.number)}`);
     expect(list.status).toBe(200);
+    expect(list.json.data.some((c: { id: string }) => c.id === arts.json.data.id), 'test claim not found in the airline list').toBe(true);
     expect(list.text).not.toContain(marker);
   });
 });

@@ -41,6 +41,13 @@ export default function ClaimDetailPage() {
     }
   };
 
+  // 409: reload the claim (real status + History). If that fails, use the status the backend reported, if any.
+  const reloadAfterConflict = async (status: string | null) => {
+    const fresh = await claimsService.getById(id).catch(() => null);
+    if (fresh) setClaim(fresh);
+    else if (status) setClaim((c) => (c ? { ...c, status } : c));
+  };
+
   useEffect(() => {
     claimsService
       .getById(id)
@@ -112,7 +119,7 @@ export default function ClaimDetailPage() {
             claimNumber={claim.number}
             currentStatus={claim.status}
             submit={submitStatus}
-            onConflict={(status) => setClaim((c) => (c ? { ...c, status } : c))}
+            onConflict={reloadAfterConflict}
           />
         )}
         {refreshWarning && (

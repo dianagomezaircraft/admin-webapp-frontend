@@ -71,3 +71,9 @@ describe('ClaimHistory: notes with HTML or scripts', () => {
     expect(markup).not.toContain('<b>bold');
   });
 });
+
+describe('ClaimHistory: Internal badge', () => {
+  it('a status event with a note is tagged Internal even if the backend does not set internal (every note is internal)', () => {
+    expect(html([ev('n2', 'settled', at(16, 9), { note: 'Paid', internal: false })])).toContain('Internal');
+  });
+});

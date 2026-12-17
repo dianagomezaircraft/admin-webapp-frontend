@@ -19,8 +19,11 @@ export function ClaimStatusChange({ claimNumber, currentStatus, submit, onConfli
   currentStatus: string;
   /** Resolves once saved (the page refreshes the claim inside it); rejects on failure. */
   submit: (body: StatusUpdateBody) => Promise<void>;
-  /** Called with the real status when someone else changed it first (409). */
-  onConflict: (currentStatus: string) => void;
+  /**
+   * Someone else changed the status first (409). Receives the real status when the backend sent one (null if its
+   * shape was not recognised); the page reloads the claim so the next confirm uses the right expectedStatus.
+   */
+  onConflict: (currentStatus: string | null) => void | Promise<void>;
 }) {
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -48,9 +51,10 @@ export function ClaimStatusChange({ claimNumber, currentStatus, submit, onConfli
       await submit(update.body);
       close();
     } catch (err) {
-      if (err instanceof StatusConflictError && err.currentStatus) {
-        onConflict(err.currentStatus);
-        setError(`Another user already changed the status to ${statusLabel(err.currentStatus).label}. Review it and confirm again if the change still applies.`);
+      if (err instanceof StatusConflictError) {
+        const to = err.currentStatus ? ` to ${statusLabel(err.currentStatus).label}` : '';
+        setError(`Another user already changed the status${to}. Review it and confirm again if the change still applies.`);
+        await Promise.resolve(onConflict(err.currentStatus)).catch(() => undefined);
       } else {
         setError("We couldn't update the status. Please try again.");
       }
@@ -126,7 +130,6 @@ function StatusConfirmModal({ number, from, to, note, onNoteChange, saving, erro
                 id="internal-note"
                 className="bg-white"
                 value={note}
-                maxLength={INTERNAL_NOTE_MAX}
                 disabled={saving}
                 placeholder="Context for the ARTS team"
                 aria-describedby="internal-note-help"
@@ -136,7 +139,10 @@ function StatusConfirmModal({ number, from, to, note, onNoteChange, saving, erro
                 <p id="internal-note-help">
                   <strong>Only visible to ARTS.</strong> The client sees the new status, never this note (not in the app, not in the API).
                 </p>
-                <span className="shrink-0 tabular-nums">{note.length} / {INTERNAL_NOTE_MAX}</span>
+                {/* No maxLength on purpose: the browser would cut a long paste silently. Over the limit is flagged and blocked on confirm. */}
+                <span className={`shrink-0 tabular-nums ${note.length > INTERNAL_NOTE_MAX ? 'text-red-700 font-semibold' : ''}`}>
+                  {note.length} / {INTERNAL_NOTE_MAX}
+                </span>
               </div>
             </div>
             {error && (
