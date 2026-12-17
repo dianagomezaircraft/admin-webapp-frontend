@@ -37,3 +37,37 @@ describe('claimsService.updateStatus', () => {
     expect(JSON.parse(fetchWithAuth.mock.calls[0][1].body)).toEqual(body);
   });
 });
+
+describe('claimsService.getAttachmentUrl', () => {
+  const ok = (json: unknown) => ({ ok: true, json: async () => json });
+
+  it('GETs /claims/:id/attachments/:attachmentId/url and returns data.url', async () => {
+    fetchWithAuth.mockResolvedValue(ok({ data: { url: 'https://s/1' } }));
+    expect(await claimsService.getAttachmentUrl('c 1', 'a1')).toBe('https://s/1');
+    const [url, opts] = fetchWithAuth.mock.calls[0];
+    expect(url).toMatch(/\/claims\/c%201\/attachments\/a1\/url$/);
+    expect(opts?.method ?? 'GET').toBe('GET');
+  });
+
+  it.each([{ data: { signedUrl: 'https://s/2' } }, { url: 'https://s/2' }])('accepts other URL shapes %#', async (json) => {
+    fetchWithAuth.mockResolvedValue(ok(json));
+    expect(await claimsService.getAttachmentUrl('c', 'a')).toBe('https://s/2');
+  });
+
+  it('requests a new URL on every call (never cached)', async () => {
+    fetchWithAuth.mockResolvedValueOnce(ok({ data: { url: 'https://s/old' } })).mockResolvedValueOnce(ok({ data: { url: 'https://s/new' } }));
+    await claimsService.getAttachmentUrl('c', 'a');
+    expect(await claimsService.getAttachmentUrl('c', 'a')).toBe('https://s/new');
+    expect(fetchWithAuth).toHaveBeenCalledTimes(2);
+  });
+
+  it('throws when the response has no URL', async () => {
+    fetchWithAuth.mockResolvedValue(ok({ data: {} }));
+    await expect(claimsService.getAttachmentUrl('c', 'a')).rejects.toThrow('Download link unavailable');
+  });
+
+  it('throws the server message on error', async () => {
+    fetchWithAuth.mockResolvedValue({ ok: false, json: async () => ({ message: 'Expired' }) });
+    await expect(claimsService.getAttachmentUrl('c', 'a')).rejects.toThrow('Expired');
+  });
+});

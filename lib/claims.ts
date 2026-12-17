@@ -86,6 +86,22 @@ export const claimsService = {
     return typeof json?.data?.status === 'string' ? json.data.status : null;
   },
 
+  /**
+   * GET /claims/:id/attachments/:attachmentId/url — a short-lived signed download URL. Call it on every
+   * download click and never store or render the result: it expires. The response shape is not in the
+   * Swagger, so `data.url`, `data.signedUrl` and top-level `url` are accepted (confirm against the backend).
+   */
+  async getAttachmentUrl(claimId: string, attachmentId: string): Promise<string> {
+    const response = await fetchWithAuth(
+      `${API_URL}/claims/${encodeURIComponent(claimId)}/attachments/${encodeURIComponent(attachmentId)}/url`,
+    );
+    if (!response.ok) await fail(response, 'Failed to get download link');
+    const json = await response.json().catch(() => null);
+    const url = [json?.data?.url, json?.data?.signedUrl, json?.url].find((u) => typeof u === 'string' && u);
+    if (!url) throw new Error('Download link unavailable');
+    return url;
+  },
+
   // NOT CONNECTED: create/uploadAttachments are not called while CLAIMS_SUBMIT_ENABLED is false,
   // and their payload format is a placeholder, not the existing backend's format.
   /** `idempotencyKey` must be reused on retry so the server never creates two claims. */

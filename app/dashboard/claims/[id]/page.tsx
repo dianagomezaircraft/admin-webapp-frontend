@@ -15,6 +15,17 @@ import { authService } from '@/lib/auth';
 import { buildHistory, buildStatusUpdate, canChangeClaimStatus, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
 import { CLAIM_DETAIL_FIELDS, CLAIM_STATUSES, CLAIM_TYPES } from '@/lib/claims.config';
 
+// Same-tab anchor click: not blocked as a popup after the await (Safari), and the file is served by storage directly.
+function openDownload(url: string, name: string) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 const show = (v: string | boolean | null | undefined) => (typeof v === 'boolean' ? (v ? 'Yes' : 'No') : v);
 
 function StatusConfirmModal({ number, from, to, note, onNoteChange, saving, error, onConfirm, onClose }: {
@@ -89,6 +100,22 @@ export default function ClaimDetailPage() {
   const [saving, setSaving] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [refreshWarning, setRefreshWarning] = useState(false);
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  // The signed URL expires, so it is requested on every click and never kept.
+  const download = async (attachmentId: string, name: string) => {
+    if (downloading || !claim) return;
+    setDownloading(attachmentId);
+    setDownloadError(null);
+    try {
+      openDownload(await claimsService.getAttachmentUrl(claim.id, attachmentId), name);
+    } catch {
+      setDownloadError(attachmentId);
+    } finally {
+      setDownloading(null);
+    }
+  };
 
   const closeModal = useCallback(() => {
     setPendingStatus(null);
@@ -235,10 +262,23 @@ export default function ClaimDetailPage() {
           ) : (
             <ul className="space-y-2">
               {claim.attachments.map((a) => (
-                <li key={a.id} className="flex items-center gap-2 text-sm">
-                  <Paperclip className="w-4 h-4 text-gray-400" />
-                  <a href={a.url} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">{a.name}</a>
-                  <span className="text-gray-500">{a.sizeLabel}</span>
+                <li key={a.id} className="text-sm">
+                  <div className="flex items-center gap-2">
+                    <Paperclip className="w-4 h-4 text-gray-400" />
+                    <button
+                      type="button"
+                      onClick={() => download(a.id, a.name)}
+                      disabled={downloading === a.id}
+                      className="text-blue-600 hover:underline disabled:opacity-60 text-left"
+                    >
+                      {a.name}
+                    </button>
+                    <span className="text-gray-500">{a.sizeLabel}</span>
+                    {downloading === a.id && <Loader2 className="w-4 h-4 animate-spin text-blue-600" aria-label="Downloading" />}
+                  </div>
+                  {downloadError === a.id && (
+                    <p role="alert" className="ml-6 mt-1 text-red-700">We couldn&apos;t download this file. Please try again.</p>
+                  )}
                 </li>
               ))}
             </ul>
