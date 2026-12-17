@@ -45,6 +45,15 @@ export const CLAIM_STATUSES = [
 ] as const;
 export const INITIAL_CLAIM_STATUS = 'open';
 
+// Transitions the backend accepts (PATCH /claims/:id/status). Anything else is refused server-side.
+export const CLAIM_TRANSITIONS: Record<string, readonly string[]> = {
+  open: ['inReview'],
+  inReview: ['awaitingYou', 'settled', 'closed'],
+  awaitingYou: ['inReview', 'settled', 'closed'],
+  settled: ['closed'],
+  closed: [],
+};
+
 // Attachment limits. Photo limits come from the approved mockup (the field sheet says "any amount").
 // PENDING ARTS: other_files limits are temporary (same as photos).
 const MB = 1024 * 1024;

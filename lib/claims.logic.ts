@@ -4,6 +4,7 @@ import {
   BACKEND_TYPE_ALIASES,
   CLAIMS_VIEW_ALL_ROLES,
   CLAIM_STATUSES,
+  CLAIM_TRANSITIONS,
   CLAIM_NUMBER,
   CLAIM_SCHEMAS,
   CLAIM_TYPE_ABBR,
@@ -129,17 +130,20 @@ export const visibleEvents = <E extends { internal: boolean }>(events: E[], user
 
 export const INTERNAL_NOTE_MAX = 2000;
 
+export const allowedTransitions = (status: string): readonly string[] => CLAIM_TRANSITIONS[status] ?? [];
+
 /**
- * Builds the PATCH /claims/:id/status body. The note typed here is always internal: it is never
- * shown to the client. Without a note, the status change is a normal (client-visible) event.
+ * Builds the PATCH /claims/:id/status body. `expectedStatus` is the status we last read: the backend
+ * answers 409 if someone else changed it. The note is always internal (never shown to the client).
  */
 export function buildStatusUpdate(currentStatus: string, status: string, note: string):
-  { ok: true; body: { status: string; note: string | null; internal: boolean } } | { ok: false; error: string } {
+  { ok: true; body: { status: string; expectedStatus: string; note: string | null } } | { ok: false; error: string } {
   if (!status) return { ok: false, error: 'Select a status' };
   if (status === currentStatus) return { ok: false, error: 'Select a status different from the current one' };
+  if (!allowedTransitions(currentStatus).includes(status)) return { ok: false, error: 'This status change is not allowed' };
   const trimmed = note.trim();
   if (trimmed.length > INTERNAL_NOTE_MAX) return { ok: false, error: `Internal note must be ${INTERNAL_NOTE_MAX} characters or fewer` };
-  return { ok: true, body: { status, note: trimmed || null, internal: !!trimmed } };
+  return { ok: true, body: { status, expectedStatus: currentStatus, note: trimmed || null } };
 }
 
 // ---------------------------------------------------------------- history
