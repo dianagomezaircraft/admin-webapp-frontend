@@ -193,6 +193,17 @@ export function groupByDay<E extends { createdAt: string }>(events: E[], now = n
 
 export const CLAIMS_PAGE_SIZE = 20;
 
+/** Search text -> canonical form sent to the backend: trimmed, upper case ("  arts-000001 " -> "ARTS-000001"). */
+export const normalizeClaimId = (s: string): string => s.trim().toUpperCase();
+
+/** Trailing-edge debounce: only the last call within `ms` runs. */
+export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number) {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const d = (...a: A) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+  d.cancel = () => clearTimeout(t);
+  return d;
+}
+
 /** Filters as they live in the URL (`type` uses the frontend id, `airline` is the airline code). */
 export interface ClaimFilters {
   page: number;
@@ -245,7 +256,7 @@ export function parseClaimFilters(sp: { get(name: string): string | null }): Cla
   const status = sp.get('status')?.trim() ?? '';
   if (CLAIM_STATUSES.some((s) => s.id === status)) filters.status = status;
 
-  const q = sp.get('q')?.trim() ?? '';
+  const q = normalizeClaimId(sp.get('q') ?? '');
   if (q) filters.q = q.slice(0, 100);
 
   const from = sp.get('from')?.trim() ?? '';
