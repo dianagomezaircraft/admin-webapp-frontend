@@ -56,7 +56,23 @@ async function fail(response: Response, fallback: string): Promise<never> {
 }
 
 // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
-const normalize = (c: Claim): Claim => ({ ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type });
+/**
+ * The real backend returns an ARTS internal note as `events[].internalNote.body` (seen in QA, not in the Swagger,
+ * which documents `note`). Expose it as `note` + `internal: true` so the History shows it. An existing `note` wins.
+ */
+type RawEvent = ClaimEvent & { internalNote?: { body?: unknown } | null };
+const normalizeEvent = (e: RawEvent): ClaimEvent => {
+  const { internalNote, ...event } = e;
+  const body = typeof internalNote?.body === 'string' && internalNote.body ? internalNote.body : null;
+  const note = event.note ?? body;
+  return { ...event, note: note ?? null, internal: Boolean(event.internal) || body !== null };
+};
+
+const normalize = (c: Claim): Claim => ({
+  ...c,
+  type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type,
+  events: (c.events ?? []).map((e) => normalizeEvent(e as RawEvent)),
+});
 
 export const claimsService = {
   /**

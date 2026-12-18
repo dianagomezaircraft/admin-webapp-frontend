@@ -8,8 +8,9 @@ type MockClaim = Claim;
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const day = (d: number, h = 9) => new Date(Date.UTC(2026, 11, d, h, 0)).toISOString();
-const ev = (id: string, status: string | null, createdAt: string, note: string | null = null, internal = false): ClaimEvent =>
-  ({ id, status, title: status ? '' : 'Note', note, internal, createdAt });
+// Same shape as the real backend (seen in QA): an internal note comes in `internalNote.body`, not in `note`.
+const ev = (id: string, status: string | null, createdAt: string, note: string | null = null): ClaimEvent =>
+  ({ id, status, title: status ? '' : 'Note', note: null, internal: Boolean(note), createdAt, ...(note ? { internalNote: { body: note } } : {}) }) as ClaimEvent;
 
 const AIRLINE = { id: uuid(900), name: 'Avianca Demo', code: 'AV' };
 
@@ -33,7 +34,7 @@ const SEED: MockClaim[] = [
       { id: uuid(102), name: 'damage-photo.svg', sizeLabel: '1 KB', mimeType: 'image/svg+xml', url: '', isPhoto: true },
       { id: uuid(103), name: 'witness-statement.txt', sizeLabel: '1 KB', mimeType: 'text/plain', url: '', isPhoto: false },
     ],
-    events: [ev('e1', 'open', day(1, 15)), ev('e2', 'inReview', day(2, 10)), ev('e3', null, day(2, 11), 'Engine borescope requested.', true)],
+    events: [ev('e1', 'open', day(1, 15)), ev('e2', 'inReview', day(2, 10)), ev('e3', null, day(2, 11), 'Engine borescope requested.')],
     airline: AIRLINE, createdAt: day(1, 15), updatedAt: day(2, 11),
   },
   {
@@ -145,7 +146,7 @@ export async function mockFetch(input: string, init: RequestInit = {}): Promise<
     if (typeof note === 'string' && note.length > INTERNAL_NOTE_MAX) return err(400, `note must be ${INTERNAL_NOTE_MAX} characters or fewer`);
     claim.status = status;
     claim.updatedAt = new Date().toISOString();
-    claim.events.push({ id: `e${++eventSeq}`, status, title: '', note: note || null, internal: Boolean(note), createdAt: claim.updatedAt });
+    claim.events.push(ev(`e${++eventSeq}`, status, claim.updatedAt, note || null));
     return json(200, { success: true, data: structuredClone(claim) });
   }
 

@@ -46,14 +46,16 @@ describe.skipIf(!configured)('internal note is never returned to the airline cli
     // ARTS sees the note on that event, stored as sent (plain text).
     const arts = await api(env.arts!, claimPath);
     expect(arts.json.data.status).toBe(next);
-    expect(arts.json.data.events.some((e: { note: string | null }) => e.note === note)).toBe(true);
+    // The backend returns it as events[].internalNote.body (older contract: events[].note).
+    type Ev = { note?: string | null; internalNote?: { body?: string } | null };
+    expect(arts.json.data.events.some((e: Ev) => e.internalNote?.body === note || e.note === note)).toBe(true);
 
     // Airline client: neither the detail nor the list carries the note, anywhere in the payload.
     const marker = note.slice(0, note.indexOf('<'));
     const detail = await api(env.airline!, claimPath);
     expect(detail.status).toBe(200);
     expect(detail.text).not.toContain(marker);
-    expect((detail.json.data.events ?? []).some((e: { internal?: boolean }) => e.internal)).toBe(false);
+    expect((detail.json.data.events ?? []).some((e: { internal?: boolean; internalNote?: unknown }) => e.internal || e.internalNote)).toBe(false);
 
     // Search by number so the claim is surely in the response (otherwise "not contained" would prove nothing).
     const list = await api(env.airline!, `/claims?pageSize=100&q=${encodeURIComponent(arts.json.data.number)}`);

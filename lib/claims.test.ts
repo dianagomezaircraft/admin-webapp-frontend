@@ -88,3 +88,31 @@ describe('backend error format', () => {
     await expect(claimsService.getById('abc')).rejects.toThrow('Claims module is disabled');
   });
 });
+
+describe('internal note shape returned by the real backend (events[].internalNote.body)', () => {
+  const claimWith = (events: unknown[]) => ({ ok: true, status: 200, json: async () => ({ data: { id: 'c1', type: 'incident', events } }) });
+
+  it('getById exposes internalNote.body as the event note, marked internal', async () => {
+    fetchWithAuth.mockResolvedValue(claimWith([
+      { id: 'e1', status: 'awaitingYou', title: '', createdAt: '2026-12-18T13:40:00Z', internalNote: { body: 'NOTA-04 contexto interno' } },
+    ]));
+    const claim = await claimsService.getById('c1');
+    expect(claim?.events[0]).toMatchObject({ note: 'NOTA-04 contexto interno', internal: true });
+  });
+
+  it('keeps events without a note as they are, and an existing note field wins', async () => {
+    fetchWithAuth.mockResolvedValue(claimWith([
+      { id: 'e1', status: 'open', title: 'Claim received', createdAt: '2026-12-18T10:00:00Z', internalNote: null },
+      { id: 'e2', status: 'inReview', title: '', createdAt: '2026-12-18T11:00:00Z', note: 'legacy', internal: true },
+    ]));
+    const claim = await claimsService.getById('c1');
+    expect(claim?.events[0]).toMatchObject({ note: null, internal: false });
+    expect(claim?.events[1]).toMatchObject({ note: 'legacy', internal: true });
+  });
+
+  it('list normalizes events the same way', async () => {
+    fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ data: [{ id: 'c1', type: 'incident', events: [{ id: 'e1', status: 'settled', title: '', createdAt: 'x', internalNote: { body: 'n' } }] }] }) });
+    const { data } = await claimsService.list({ page: 1, pageSize: 20 });
+    expect(data[0].events[0]).toMatchObject({ note: 'n', internal: true });
+  });
+});

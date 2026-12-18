@@ -100,7 +100,8 @@ describe('mock API: claims', () => {
     expect((await body(r)).data.status).toBe('awaitingYou');
     const claim = (await body(await call('/claims/ARTS-000001'))).data;
     expect(claim.status).toBe('awaitingYou');
-    expect(claim.events.at(-1)).toMatchObject({ status: 'awaitingYou', note: 'QA note', internal: true });
+    // Same shape as the real backend: the note comes in internalNote.body.
+    expect(claim.events.at(-1)).toMatchObject({ status: 'awaitingYou', internalNote: { body: 'QA note' } });
   });
 
   it('answers other dashboard endpoints with an empty success list', async () => {
