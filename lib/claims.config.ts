@@ -45,6 +45,15 @@ export const CLAIM_STATUSES = [
 ] as const;
 export const INITIAL_CLAIM_STATUS = 'open';
 
+/** Allowed PATCH transitions from Swagger. Unknown and closed statuses have none. */
+export const CLAIM_STATUS_TRANSITIONS: Record<string, readonly string[]> = {
+  open: ['inReview'],
+  inReview: ['awaitingYou', 'settled', 'closed'],
+  awaitingYou: ['inReview', 'settled', 'closed'],
+  settled: ['closed'],
+  closed: [],
+};
+
 // Attachment limits. Photo limits come from the approved mockup (the field sheet says "any amount").
 // PENDING ARTS: other_files limits are temporary (same as photos).
 const MB = 1024 * 1024;

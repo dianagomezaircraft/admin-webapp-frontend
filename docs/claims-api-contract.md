@@ -1,7 +1,7 @@
-# Claims API contract (assumed — to be built in the backend repo)
+# Claims API contract
 
-The frontend (`lib/claims.ts`) is written against this contract. Nothing here exists yet.
-Field keys and the per-type schema live in `lib/claims.config.ts`; the backend must validate the same rules.
+Live source of truth: [Swagger](https://admin-webapp-backend.onrender.com/api-docs).
+The list, detail and status change follow that spec. The wizard still does not submit (`CLAIMS_SUBMIT_ENABLED` is false); the POST body below is the old placeholder, not Swagger `ClaimForm`.
 
 ## Endpoints (all authenticated, same `Bearer` auth as `/users`)
 
@@ -35,12 +35,11 @@ Server must:
 Used by the detail page and by the post-change refresh. Same scoping as the list; 403 (access denied) and 404 are shown as "Claim not found".
 
 ### `PATCH /claims/:id/status` — confirmed (backend Swagger, `/api-docs`)
-Body: `{ "status": "<ClaimStatus>", "note"?: string, "internal"?: boolean }`.
+Body: `{ "status": "<ClaimStatus>", "expectedStatus": "<ClaimStatus>", "note": string | null }`. `expectedStatus` is the status last read.
 - ARTS only (`SUPER_ADMIN`); 403 otherwise. Creates a timeline event. Returns `{ success, data: Claim }`.
-- Statuses: `open | inReview | awaitingYou | settled | closed` (same ids as `CLAIM_STATUSES`).
-- The detail page changes status with a select + confirm modal. A note typed in the modal is always sent as an **internal note** (`{ status, note, internal: true }`); with no note it sends `{ status, note: null, internal: false }`.
-- `internal` applies to the whole event: airline users must not receive it in `GET /claims` or `GET /claims/:id` (not only hidden in the UI). The new `status` value itself stays visible to them.
-- Errors: non-2xx with `{ message }`.
+- Allowed moves: `open → inReview`; `inReview → awaitingYou | settled | closed`; `awaitingYou → inReview | settled | closed`; `settled → closed`; `closed` has none.
+- `note` is optional (max 2000 chars) and always an **internal note**, saved with the status in the same request. Airline users must not receive it in `GET /claims` or `GET /claims/:id` (not only hidden in the UI); the real backend returns it to ARTS as `events[].internalNote.body`. The new `status` stays visible to airline users.
+- A stale `expectedStatus` returns 409 with `currentStatus`. Other errors: non-2xx with `{ error }` (or `{ message }`).
 
 > Note: the rest of this document predates the real Swagger (e.g. claim number `ARTS-YYYY-NNNNNN`, `majorLoss`, `form` shape). Treat `/api-docs` as the source of truth.
 
@@ -61,5 +60,5 @@ Concurrent POSTs produce unique `claimNumber`s; same `Idempotency-Key` returns o
 
 ## Incident-date range on `GET /claims` — confirmed (backend Swagger)
 `dateFrom` / `dateTo` (`YYYY-MM-DD`). The portal sends them from the `from` / `to` URL params.
-- The Swagger does not describe them. Assumed (to confirm with backend): inclusive, applied to `lossDate`, claims without `lossDate` excluded, `dateFrom > dateTo` => 400.
+- Swagger documents `dateFrom` and `dateTo`. Assumed (the spec does not spell out the comparison): inclusive, applied to `lossDate`, claims without `lossDate` excluded, `dateFrom > dateTo` => 400.
 - Swagger `ClaimListResponse` documents `{ success, data, count, page, pageSize, totalPages }`; the portal is built on it. The endpoint description also says airline users get cursor pagination (`cursor`, `limit`), but no cursor response shape is documented, so it is not implemented. Ask backend to document it if airline users need paging.

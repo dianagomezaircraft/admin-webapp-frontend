@@ -4,6 +4,7 @@ import {
   BACKEND_TYPE_ALIASES,
   CLAIMS_VIEW_ALL_ROLES,
   CLAIM_STATUSES,
+  CLAIM_STATUS_TRANSITIONS,
   CLAIM_NUMBER,
   CLAIM_SCHEMAS,
   CLAIM_TYPE_ABBR,
@@ -14,6 +15,15 @@ import {
 
 export type Values = Record<string, string>;
 export type Errors = Record<string, string>;
+
+/** True when the user changed a field relative to the prefilled baseline (trimmed). */
+export function formValuesDiffer(values: Values, baseline: Values): boolean {
+  const keys = new Set([...Object.keys(values), ...Object.keys(baseline)]);
+  for (const key of keys) {
+    if ((values[key] ?? '').trim() !== (baseline[key] ?? '').trim()) return true;
+  }
+  return false;
+}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^\+\d[\d\s-]{6,17}$/;
@@ -85,6 +95,16 @@ export function buildClaimData(type: ClaimType, values: Values): Record<string, 
 
 // ---------------------------------------------------------------- attachments
 
+/**
+ * Basename safe to embed in a Storage path. Drops directories and `..` so a name like
+ * `../../secret` cannot escape `<requestId>/<fieldKey>/`.
+ */
+export function safeStorageFileName(name: string): string {
+  const base = name.split(/[/\\]/).pop() ?? '';
+  const cleaned = base.replace(/[^\w.-]/g, '_').replace(/\.{2,}/g, '.').replace(/^\.+/, '');
+  return cleaned || 'file';
+}
+
 /** Returns an error message, or null if the file may be added to `key` given `currentCount` already attached. */
 export function validateFile(file: { name: string; type: string; size: number }, key: 'photos' | 'other_files', currentCount: number): string | null {
   const lim = ATTACHMENT_LIMITS[key];
@@ -113,9 +133,18 @@ type ClaimUser = { role?: string; airlineId?: string | null } | null | undefined
 
 export const canViewAllClaims = (user: ClaimUser) => !!user?.role && CLAIMS_VIEW_ALL_ROLES.includes(user.role);
 
-/** UI-side mirror of the backend rule (the backend is the real enforcement). */
-export const canAccessClaim = (user: ClaimUser, claim: { airlineId: string }) =>
-  canViewAllClaims(user) || (!!user?.airlineId && user.airlineId === claim.airlineId);
+/** UI-side mirror of the backend rule (the backend is the real enforcement). Accepts `airlineId` or `airline.id`. */
+export const canAccessClaim = (
+  user: ClaimUser,
+  claim: { airlineId?: string | null; airline?: { id: string } | null },
+) => {
+  if (canViewAllClaims(user)) return true;
+  const airlineId = claim.airlineId ?? claim.airline?.id;
+  return !!user?.airlineId && !!airlineId && user.airlineId === airlineId;
+};
+
+/** Next statuses the Swagger allows from `from`. Empty when the claim cannot move. */
+export const allowedStatusTransitions = (from: string): string[] => [...(CLAIM_STATUS_TRANSITIONS[from] ?? [])];
 
 /** Only ARTS (backend: SUPER_ADMIN) may change a claim's status. */
 export const canChangeClaimStatus = canViewAllClaims;
@@ -130,16 +159,8 @@ export const visibleEvents = <E extends { internal: boolean }>(events: E[], user
 /** Agreed with backend: `ClaimStatusUpdate.note` maxLength. */
 export const INTERNAL_NOTE_MAX = 2000;
 
-/** Allowed status changes, as enforced by PATCH /claims/:id/status (backend Swagger). */
-export const STATUS_TRANSITIONS: Record<string, string[]> = {
-  open: ['inReview'],
-  inReview: ['awaitingYou', 'settled', 'closed'],
-  awaitingYou: ['inReview', 'settled', 'closed'],
-  settled: ['closed'],
-  closed: [],
-};
-
-export const nextStatuses = (current: string): string[] => STATUS_TRANSITIONS[current] ?? [];
+/** Same as allowedStatusTransitions (one map: CLAIM_STATUS_TRANSITIONS in claims.config). */
+export const nextStatuses = allowedStatusTransitions;
 
 /** PATCH /claims/:id/status body. `expectedStatus` = the status last read (backend answers 409 if it changed). */
 export interface StatusUpdateBody { status: string; expectedStatus: string; note: string | null }
@@ -205,6 +226,17 @@ export function groupByDay<E extends { createdAt: string }>(events: E[], now = n
 
 export const CLAIMS_PAGE_SIZE = 20;
 
+/** Search text -> canonical form sent to the backend: trimmed, upper case ("  arts-000001 " -> "ARTS-000001"). */
+export const normalizeClaimId = (s: string): string => s.trim().toUpperCase();
+
+/** Trailing-edge debounce: only the last call within `ms` runs. */
+export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number) {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const d = (...a: A) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+  d.cancel = () => clearTimeout(t);
+  return d;
+}
+
 /** Filters as they live in the URL (`type` uses the frontend id, `airline` is the airline code). */
 export interface ClaimFilters {
   page: number;
@@ -215,6 +247,11 @@ export interface ClaimFilters {
   /** Incident-date range, YYYY-MM-DD, inclusive. Sent to the API as dateFrom/dateTo. */
   from?: string;
   to?: string;
+}
+
+/** Date range counts. `airlineApplied` is true only when the airline code resolved to an id. */
+export function hasClaimFilters(f: ClaimFilters, airlineApplied = false): boolean {
+  return !!(f.q || f.type || f.status || f.from || f.to || airlineApplied);
 }
 
 /** Query params of GET /claims (backend Swagger). `type` uses the backend id (`majorLoss`). */
@@ -257,7 +294,7 @@ export function parseClaimFilters(sp: { get(name: string): string | null }): Cla
   const status = sp.get('status')?.trim() ?? '';
   if (CLAIM_STATUSES.some((s) => s.id === status)) filters.status = status;
 
-  const q = sp.get('q')?.trim() ?? '';
+  const q = normalizeClaimId(sp.get('q') ?? '');
   if (q) filters.q = q.slice(0, 100);
 
   const from = sp.get('from')?.trim() ?? '';

@@ -2,7 +2,7 @@
 import { fetchWithAuth } from './auth';
 import { supabase } from './supabase';
 import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, type ClaimType } from './claims.config';
-import type { ListClaimsParams, ListClaimsResponse, StatusUpdateBody } from './claims.logic';
+import { safeStorageFileName, type ListClaimsParams, type ListClaimsResponse, type StatusUpdateBody } from './claims.logic';
 
 /** The claim's status changed since it was read (PATCH answered 409). */
 export class StatusConflictError extends Error {
@@ -77,7 +77,7 @@ const normalize = (c: Claim): Claim => ({
 export const claimsService = {
   /**
    * GET /claims (backend Swagger): server-side filters + paging. Airline users only get their airline;
-   * `airlineId` is honoured for SUPER_ADMIN only. Date range is not supported by the backend yet.
+   * `airlineId` is honoured for SUPER_ADMIN only. `dateFrom`/`dateTo` filter the incident date.
    */
   async list(params: ListClaimsParams, signal?: AbortSignal): Promise<ListClaimsResponse<Claim>> {
     const qs = new URLSearchParams();
@@ -160,7 +160,7 @@ export const claimsService = {
     onProgress?: (done: number, total: number) => void,
   ): Promise<ClaimAttachment[]> {
     const jobs = (Object.entries(files) as ['photos' | 'other_files', File[]][]).flatMap(([fieldKey, list]) =>
-      list.map((file, i) => ({ fieldKey, file, path: `${requestId}/${fieldKey}/${i}-${file.name.replace(/[^\w.-]/g, '_')}` })),
+      list.map((file, i) => ({ fieldKey, file, path: `${requestId}/${fieldKey}/${i}-${safeStorageFileName(file.name)}` })),
     );
     const uploaded: string[] = [];
     const result: ClaimAttachment[] = [];
