@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { CLAIM_SCHEMAS, CLAIM_TYPES, type ClaimType } from './claims.config';
 import {
-  allowedStatusTransitions, buildClaimData, buildClaimNumber, buildHistory, canAccessClaim, canViewAllClaims,
-  formValuesDiffer, isValidClaimNumber, safeStorageFileName,
-  validateAll, validateFile, validateStep, visibleFields, type Values,
+  allowedStatusTransitions, buildClaimData, buildClaimNumber, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus,
+  canViewAllClaims, formValuesDiffer, INTERNAL_NOTE_MAX, isValidClaimNumber, nextStatuses, safeStorageFileName,
+  validateAll, validateFile, validateStep, visibleEvents, visibleFields, type Values,
 } from './claims.logic';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
@@ -157,6 +157,58 @@ describe('safeStorageFileName', () => {
     expect(safeStorageFileName('..')).toBe('file');
     expect(safeStorageFileName('a..b.png')).toBe('a.b.png');
   });
+});
+
+describe('internal status notes', () => {
+  const events = [
+    { id: '1', internal: false, note: 'Claim received' },
+    { id: '2', internal: true, note: 'Adjuster suspects pre-existing damage' },
+  ];
+
+  it('airline users never get internal events; ARTS sees all', () => {
+    expect(visibleEvents(events, { role: 'ADMIN', airlineId: 'a' }).map((e) => e.id)).toEqual(['1']);
+    expect(visibleEvents(events, { role: 'VIEWER', airlineId: 'a' }).map((e) => e.id)).toEqual(['1']);
+    expect(visibleEvents(events, null).map((e) => e.id)).toEqual(['1']);
+    expect(visibleEvents(events, { role: 'SUPER_ADMIN' }).map((e) => e.id)).toEqual(['1', '2']);
+  });
+
+  it('only ARTS may change status', () => {
+    expect(canChangeClaimStatus({ role: 'SUPER_ADMIN' })).toBe(true);
+    expect(canChangeClaimStatus({ role: 'ADMIN', airlineId: 'a' })).toBe(false);
+  });
+
+  it('sends { status, expectedStatus, note } with the trimmed note (backend contract, no `internal` flag)', () => {
+    expect(buildStatusUpdate('open', 'inReview', '  check engine logs  ')).toEqual({
+      ok: true, body: { status: 'inReview', expectedStatus: 'open', note: 'check engine logs' },
+    });
+  });
+
+  it('without a note sends note: null', () => {
+    expect(buildStatusUpdate('open', 'inReview', '   ')).toEqual({ ok: true, body: { status: 'inReview', expectedStatus: 'open', note: null } });
+  });
+
+  it('rejects empty, unchanged status and an over-long note (2000 is the backend maxLength)', () => {
+    expect(INTERNAL_NOTE_MAX).toBe(2000);
+    expect(buildStatusUpdate('open', '', 'x')).toEqual({ ok: false, error: 'Select a status' });
+    expect(buildStatusUpdate('open', 'open', 'x').ok).toBe(false);
+    expect(buildStatusUpdate('inReview', 'closed', 'x'.repeat(INTERNAL_NOTE_MAX + 1)).ok).toBe(false);
+    expect(buildStatusUpdate('inReview', 'closed', 'x'.repeat(INTERNAL_NOTE_MAX)).ok).toBe(true);
+  });
+
+  it('rejects a transition the backend does not allow', () => {
+    expect(buildStatusUpdate('open', 'closed', '')).toEqual({ ok: false, error: 'This status change is not allowed' });
+  });
+});
+
+describe('nextStatuses (backend transitions)', () => {
+  it.each([
+    ['open', ['inReview']],
+    ['inReview', ['awaitingYou', 'settled', 'closed']],
+    ['awaitingYou', ['inReview', 'settled', 'closed']],
+    ['settled', ['closed']],
+    ['closed', []],
+    ['someFutureStatus', []],
+  ])('%s -> %j', (from, to) => expect(nextStatuses(from)).toEqual(to));
 });
 
 describe('buildHistory', () => {

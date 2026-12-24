@@ -31,14 +31,15 @@ Server must:
 - Generate `claimNumber` = `<airline.code>-<TYPE_ABBR[type]>-<seq 4 digits zero-padded>` with an **atomic counter per (airline, type)** (DB transaction / `UPDATE ... RETURNING`, or sequence row with unique constraint). Abbreviations are PENDING ARTS (`CLAIM_TYPE_ABBR`).
 - Response `201 { success: true, data: Claim }`.
 
-### `PATCH /claims/:id/status` — confirmed (backend Swagger, `/api-docs`)
-Body: `{ "status": "<ClaimStatus>", "expectedStatus": "<ClaimStatus>" }`. `expectedStatus` is the status last read. The frontend does not send `note`.
-- ARTS only (`SUPER_ADMIN`); 403 otherwise. Returns `{ success, data: Claim }`.
-- Allowed moves: `open → inReview`; `inReview → awaitingYou | settled | closed`; `awaitingYou → inReview | settled | closed`; `settled → closed`; `closed` has none.
-- A stale `expectedStatus` returns 409 with `currentStatus`. Internal notes are not returned to airline clients.
-
 ### `GET /claims/:id` — confirmed (backend Swagger)
-Used by the detail page and by the post-change refresh. 403 access denied, 404 not found.
+Used by the detail page and by the post-change refresh. Same scoping as the list; 403 (access denied) and 404 are shown as "Claim not found".
+
+### `PATCH /claims/:id/status` — confirmed (backend Swagger, `/api-docs`)
+Body: `{ "status": "<ClaimStatus>", "expectedStatus": "<ClaimStatus>", "note": string | null }`. `expectedStatus` is the status last read.
+- ARTS only (`SUPER_ADMIN`); 403 otherwise. Creates a timeline event. Returns `{ success, data: Claim }`.
+- Allowed moves: `open → inReview`; `inReview → awaitingYou | settled | closed`; `awaitingYou → inReview | settled | closed`; `settled → closed`; `closed` has none.
+- `note` is optional (max 2000 chars) and always an **internal note**, saved with the status in the same request. Airline users must not receive it in `GET /claims` or `GET /claims/:id` (not only hidden in the UI); the real backend returns it to ARTS as `events[].internalNote.body`. The new `status` stays visible to airline users.
+- A stale `expectedStatus` returns 409 with `currentStatus`. Other errors: non-2xx with `{ error }` (or `{ message }`).
 
 > Note: the rest of this document predates the real Swagger (e.g. claim number `ARTS-YYYY-NNNNNN`, `majorLoss`, `form` shape). Treat `/api-docs` as the source of truth.
 

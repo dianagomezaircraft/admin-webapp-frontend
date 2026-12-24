@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { authService, User } from '@/lib/auth';
+import { loginUrlFor } from '@/lib/returnUrl';
+import { MockModeBanner } from '@/components/MockModeBanner';
 
 
 
@@ -44,12 +46,18 @@ export default function DashboardLayout({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [checked, setChecked] = useState(false);
 
   useEffect(() => {
+    // No session: go to login and come back here afterwards (e.g. a claim link from an email).
+    if (!authService.isAuthenticated()) {
+      router.replace(loginUrlFor(window.location.pathname + window.location.search));
+      return;
+    }
     // Load user data from localStorage
-    const userData = authService.getUser();
-    setUser(userData);
-  }, []);
+    setUser(authService.getUser());
+    setChecked(true);
+  }, [router]);
 
   const handleLogout = async () => {
     try {
@@ -106,6 +114,15 @@ export default function DashboardLayout({
     }
     return user.email || 'User';
   };
+
+  // Never show protected content before the session check (or while redirecting to login).
+  if (!checked) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-gray-50">
+        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen bg-gray-50">
@@ -227,6 +244,8 @@ export default function DashboardLayout({
             )}
           </div>
         </header>
+
+        <MockModeBanner />
 
         {/* Page content */}
         <main className="flex-1 overflow-y-auto p-6 lg:p-8">

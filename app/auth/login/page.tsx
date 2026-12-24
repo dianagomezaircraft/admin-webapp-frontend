@@ -7,6 +7,12 @@ import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { Plane } from 'lucide-react';
 import { authService } from '@/lib/auth';
+import { safeReturnUrl } from '@/lib/returnUrl';
+import { MockModeBanner } from '@/components/MockModeBanner';
+
+// Only an internal portal path is accepted as returnUrl; anything else goes to the dashboard (no open redirect).
+const afterLoginTarget = () =>
+  safeReturnUrl(new URLSearchParams(window.location.search).get('returnUrl'), window.location.origin);
 
 export default function LoginPage() {
   const router = useRouter();
@@ -41,8 +47,8 @@ export default function LoginPage() {
           document.cookie = `accessToken=${data.data.accessToken}; max-age=${30 * 24 * 60 * 60}; path=/`;
         }
 
-        // Redirigir al dashboard
-        router.push('/dashboard');
+        // Back to the page that sent us here (validated), or the dashboard
+        router.replace(afterLoginTarget());
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'An error occurred during login');
@@ -60,12 +66,14 @@ export default function LoginPage() {
   };
 
   useEffect(() => {
-  if (authService.isAuthenticated()) {
-    router.push('/dashboard');
-  }
-}, [router]);
+    if (authService.isAuthenticated()) {
+      router.replace(afterLoginTarget());
+    }
+  }, [router]);
 
   return (
+    <>
+    <MockModeBanner />
     <div className="flex min-h-screen items-center justify-center px-4">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
@@ -139,5 +147,6 @@ export default function LoginPage() {
         </p>
       </div>
     </div>
+    </>
   );
 }

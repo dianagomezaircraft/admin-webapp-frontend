@@ -146,6 +146,39 @@ export const canAccessClaim = (
 /** Next statuses the Swagger allows from `from`. Empty when the claim cannot move. */
 export const allowedStatusTransitions = (from: string): string[] => [...(CLAIM_STATUS_TRANSITIONS[from] ?? [])];
 
+/** Only ARTS (backend: SUPER_ADMIN) may change a claim's status. */
+export const canChangeClaimStatus = canViewAllClaims;
+
+/**
+ * Internal events are for ARTS only. The backend must already strip them for airline users;
+ * this is a second guard so the UI never renders one even if the API sent it.
+ */
+export const visibleEvents = <E extends { internal: boolean }>(events: E[], user: ClaimUser): E[] =>
+  canViewAllClaims(user) ? events : events.filter((e) => !e.internal);
+
+/** Agreed with backend: `ClaimStatusUpdate.note` maxLength. */
+export const INTERNAL_NOTE_MAX = 2000;
+
+/** Same as allowedStatusTransitions (one map: CLAIM_STATUS_TRANSITIONS in claims.config). */
+export const nextStatuses = allowedStatusTransitions;
+
+/** PATCH /claims/:id/status body. `expectedStatus` = the status last read (backend answers 409 if it changed). */
+export interface StatusUpdateBody { status: string; expectedStatus: string; note: string | null }
+
+/**
+ * Builds the PATCH body. The note is always internal for the backend: it is stored with this status event in the
+ * same request and never returned to airline clients.
+ */
+export function buildStatusUpdate(currentStatus: string, status: string, note: string):
+  { ok: true; body: StatusUpdateBody } | { ok: false; error: string } {
+  if (!status) return { ok: false, error: 'Select a status' };
+  if (status === currentStatus) return { ok: false, error: 'Select a status different from the current one' };
+  if (!nextStatuses(currentStatus).includes(status)) return { ok: false, error: 'This status change is not allowed' };
+  const trimmed = note.trim();
+  if (trimmed.length > INTERNAL_NOTE_MAX) return { ok: false, error: `Internal note must be ${INTERNAL_NOTE_MAX} characters or fewer` };
+  return { ok: true, body: { status, expectedStatus: currentStatus, note: trimmed || null } };
+}
+
 // ---------------------------------------------------------------- history
 
 /** Newest first. `from` = status of the previous event that had one (null for the first / non-status events). */
@@ -295,4 +328,37 @@ export function toApiParams(f: ClaimFilters, airlines: { id: string; code: strin
   const airlineId = f.airline ? airlines.find((a) => a.code.toLowerCase() === f.airline!.toLowerCase())?.id : undefined;
   if (airlineId) params.airlineId = airlineId;
   return params;
+}
+
+// ---- Detail page: every field the client sent ----
+
+/** `thirdPartyFoo` / `other_files` -> "Third party foo" / "Other files" (label for fields without one in config). */
+export function humanizeKey(key: string): string {
+  const words = key.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim().toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Only displayable values: non-empty strings, booleans and finite numbers (as text). Arrays/objects are dropped. */
+function displayValue(v: unknown): string | boolean | null {
+  if (typeof v === 'string') return v === '' ? null : v;
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  return null;
+}
+
+/**
+ * Known fields first (config order), then any other key the client sent; empty values and `skip` keys are dropped.
+ * The backend shape is not guaranteed, so non-primitive values (e.g. attachment metadata) are skipped, never rendered.
+ */
+export function claimFormRows(
+  form: Record<string, unknown> | null | undefined,
+  known: { key: string; label: string }[],
+  skip: string[] = [],
+): { label: string; value: string | boolean }[] {
+  if (!form) return [];
+  const knownKeys = new Set(known.map((f) => f.key));
+  const extras = Object.keys(form).filter((k) => !knownKeys.has(k) && !skip.includes(k)).map((key) => ({ key, label: humanizeKey(key) }));
+  return [...known.filter((f) => !skip.includes(f.key)), ...extras]
+    .map((f) => ({ label: f.label, value: displayValue(form[f.key]) }))
+    .filter((r): r is { label: string; value: string | boolean } => r.value !== null);
 }

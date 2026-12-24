@@ -35,7 +35,7 @@ export const CLAIM_NUMBER = {
 } as const;
 
 // PENDING ARTS: status catalog. Ids are the ones the existing backend returns (seen in real data);
-// unknown ids fall back to a humanized label. Status is changed from the claim detail page (select + confirm modal).
+// unknown ids fall back to a humanized label. ARTS changes status from the claim detail page (select + confirm modal, optional internal note).
 export const CLAIM_STATUSES = [
   { id: 'open', label: 'Open', variant: 'blue' },
   { id: 'inReview', label: 'In review', variant: 'yellow' },
