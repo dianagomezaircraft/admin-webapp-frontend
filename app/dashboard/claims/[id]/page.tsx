@@ -12,7 +12,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { ClaimHistory } from '@/components/claims/ClaimHistory';
 import { claimsService, StatusConflictError, type Claim } from '@/lib/claims';
 import { authService } from '@/lib/auth';
-import { allowedTransitions, buildHistory, buildStatusUpdate, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
+import { allowedTransitions, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
 import { CLAIM_DETAIL_FIELDS, CLAIM_TYPES } from '@/lib/claims.config';
 import { ClaimAttachments } from '@/components/claims/ClaimAttachments';
 
@@ -125,7 +125,8 @@ export default function ClaimDetailPage() {
         const real = err.currentStatus;
         if (real) setClaim((c) => (c ? { ...c, status: real } : c)); // correct even if the reload below fails
         try {
-          setClaim(await claimsService.getById(id));
+          const fresh = await claimsService.getById(id);
+          if (fresh) setClaim(fresh);
         } catch {
           setConflictNotice((n) => `${n} We couldn't refresh the History: reload to see it.`);
         }
@@ -171,8 +172,9 @@ export default function ClaimDetailPage() {
     </Link>
   );
 
-  // GET returned 404/403: real 404 page (not-found.tsx next to this page).
-  if (!error && !claim) notFound();
+  // GET returned 404/403, or the claim belongs to another airline: real 404 page.
+  const foreign = !!claim && !!user && !!claim.airline?.id && !canAccessClaim(user, claim);
+  if (!error && (!claim || foreign)) notFound();
 
   if (error || !claim) {
     return (
@@ -180,7 +182,7 @@ export default function ClaimDetailPage() {
         {back}
         <Card className="border-red-200 bg-red-50">
           <CardContent className="p-6">
-            <p className="text-red-800">{error}</p>
+            <p className="text-red-800">{error ?? 'Claim not found'}</p>
           </CardContent>
         </Card>
       </div>
@@ -200,7 +202,7 @@ export default function ClaimDetailPage() {
   ].filter((r) => r.value !== null && r.value !== undefined && r.value !== '');
 
   // Internal notes are for ARTS only; the backend also strips them for airline users.
-  const events = buildHistory(visibleEvents(claim.events, user));
+  const events = buildHistory(visibleEvents(claim.events ?? [], user));
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -220,7 +222,7 @@ export default function ClaimDetailPage() {
               value={claim.status}
               disabled={saving}
               onChange={(e) => e.target.value !== claim.status && setPendingStatus(e.target.value)}
-              className="px-3 py-1.5 border border-gray-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="px-3 py-1.5 border border-gray-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50"
             >
               <option value={claim.status}>{st.label}</option>
               {allowedTransitions(claim.status).map((sid) => <option key={sid} value={sid}>{statusLabel(sid).label}</option>)}
@@ -257,7 +259,7 @@ export default function ClaimDetailPage() {
         </CardContent>
       </Card>
 
-      <ClaimAttachments attachments={claim.attachments} getUrl={(attachmentId) => claimsService.getAttachmentUrl(claim.id, attachmentId)} />
+      <ClaimAttachments attachments={claim.attachments ?? []} getUrl={(attachmentId) => claimsService.getAttachmentUrl(claim.id, attachmentId)} />
 
       <ClaimHistory events={events} />
 

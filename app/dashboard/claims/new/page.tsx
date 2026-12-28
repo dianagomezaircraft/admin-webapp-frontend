@@ -10,7 +10,7 @@ import { claimsService, type Claim } from '@/lib/claims';
 import { airlinesService, type Airline } from '@/lib/airlines';
 import { authService } from '@/lib/auth';
 import { CLAIMS_SUBMIT_ENABLED, CLAIM_SCHEMAS, CLAIM_TYPES, WIZARD_STEPS, type ClaimType } from '@/lib/claims.config';
-import { buildClaimData, validateAll, validateFields, visibleFields, type Values } from '@/lib/claims.logic';
+import { buildClaimData, formValuesDiffer, validateAll, validateFields, visibleFields, type Values } from '@/lib/claims.logic';
 
 type Files = Record<'photos' | 'other_files', File[]>;
 const NO_FILES: Files = { photos: [], other_files: [] };
@@ -29,8 +29,13 @@ export default function NewClaimPage() {
   const [created, setCreated] = useState<Claim | null>(null);
   // Same key for every retry of this claim => the server never creates two.
   const requestId = useRef(crypto.randomUUID());
+  // Reporter fields seeded from the profile. Compared by value, so typing counts before blur.
+  const baselineRef = useRef<Values>({});
 
-  const dirty = !!type && !created && (Object.keys(touched).length > 0 || files.photos.length + files.other_files.length > 0);
+  const dirty =
+    !!type &&
+    !created &&
+    (formValuesDiffer(values, baselineRef.current) || files.photos.length + files.other_files.length > 0);
 
   // Prefill from the user profile + active airlines (all editable).
   useEffect(() => {
@@ -39,12 +44,13 @@ export default function NewClaimPage() {
         const data = (await airlinesService.getAll()).filter((a) => a.active);
         setAirlines(data);
         const u = authService.getUser();
-        setValues((v) => ({
+        const seeded: Values = {
           reporter_name: [u?.firstName, u?.lastName].filter(Boolean).join(' '),
           email: u?.email ?? '',
           company: data.some((a) => a.id === u?.airlineId) ? (u?.airlineId as string) : '',
-          ...v,
-        }));
+        };
+        baselineRef.current = seeded;
+        setValues((v) => ({ ...seeded, ...v }));
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load airlines. Please refresh the page.');
       } finally {
@@ -53,12 +59,35 @@ export default function NewClaimPage() {
     })();
   }, []);
 
-  // Warn before closing/reloading with unsaved data.
+  // Refresh/close, and in-app links (sidebar). App Router does not fire beforeunload for those clicks.
   useEffect(() => {
     if (!dirty) return;
-    const h = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', h);
-    return () => window.removeEventListener('beforeunload', h);
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const anchor = (e.target as Element | null)?.closest?.('a');
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      if (anchor.target === '_blank' || anchor.hasAttribute('download')) return;
+      const href = anchor.getAttribute('href');
+      if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) return;
+      let next: URL;
+      try {
+        next = new URL(anchor.href, window.location.href);
+      } catch {
+        return;
+      }
+      if (next.origin !== window.location.origin) return;
+      if (next.pathname === window.location.pathname && next.search === window.location.search) return;
+      if (window.confirm('You have unsaved data. Discard it and leave this page?')) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('click', onClick, true);
+    };
   }, [dirty]);
 
   const stepFields = useMemo(() => (type ? visibleFields(type, values, step) : []), [type, values, step]);
@@ -66,9 +95,16 @@ export default function NewClaimPage() {
   const touch = (key: string) => setTouched((t) => ({ ...t, [key]: true }));
 
   const reset = () => {
+    const kept: Values = {
+      reporter_name: values.reporter_name ?? '',
+      email: values.email ?? '',
+      phone: values.phone ?? '',
+      company: values.company ?? '',
+    };
+    baselineRef.current = kept;
     setType(null);
     setStep(1);
-    setValues((v) => ({ reporter_name: v.reporter_name, email: v.email, phone: v.phone, company: v.company }));
+    setValues(kept);
     setFiles(NO_FILES);
     setTouched({});
     setCreated(null);

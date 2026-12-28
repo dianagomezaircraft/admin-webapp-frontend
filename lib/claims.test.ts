@@ -92,3 +92,23 @@ describe('claimsService.getAttachmentUrl', () => {
     await expect(claimsService.getAttachmentUrl('c', 'a')).rejects.toThrow('Expired');
   });
 });
+
+describe('claimsService.updateStatus swagger errors', () => {
+  const body = { status: 'inReview', expectedStatus: 'open', note: null };
+
+  it('reads the swagger error string', async () => {
+    fetchWithAuth.mockResolvedValue({ ok: false, status: 400, json: async () => ({ error: 'Validation failed' }) });
+    await expect(claimsService.updateStatus('abc', body)).rejects.toThrow('Validation failed');
+  });
+
+  it('reads currentStatus from a nested 409 body', async () => {
+    fetchWithAuth.mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: 'Conflict', data: { currentStatus: 'inReview' } }),
+    });
+    const err = await claimsService.updateStatus('abc', body).catch((e) => e);
+    expect(err).toBeInstanceOf(StatusConflictError);
+    expect(err.currentStatus).toBe('inReview');
+  });
+});

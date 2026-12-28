@@ -1,6 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { afterEach, vi } from 'vitest';
-import { debounce, normalizeClaimId, parseClaimFilters, serializeClaimFilters, toApiParams } from './claims.logic';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { debounce, hasClaimFilters, normalizeClaimId, parseClaimFilters, serializeClaimFilters, toApiParams } from './claims.logic';
 
 const parse = (qs: string) => parseClaimFilters(new URLSearchParams(qs));
 
@@ -87,3 +86,14 @@ describe('debounce', () => {
     expect(fn).not.toHaveBeenCalled();
   });
 });
+
+describe('hasClaimFilters', () => {
+  it('treats a date range as an active filter', () => {
+    expect(hasClaimFilters({ page: 1 })).toBe(false);
+    expect(hasClaimFilters({ page: 1, from: '2026-01-01' })).toBe(true);
+    expect(hasClaimFilters({ page: 1, to: '2026-01-31' })).toBe(true);
+    expect(hasClaimFilters({ page: 2, status: 'open' })).toBe(true);
+    expect(hasClaimFilters({ page: 1 }, true)).toBe(true);
+  });
+});
+
