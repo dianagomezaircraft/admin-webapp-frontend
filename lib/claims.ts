@@ -4,14 +4,6 @@ import { supabase } from './supabase';
 import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, type ClaimType } from './claims.config';
 import { safeStorageFileName, type ListClaimsParams, type ListClaimsResponse, type StatusUpdateBody } from './claims.logic';
 
-/** The claim's status changed since it was read (PATCH answered 409). */
-export class StatusConflictError extends Error {
-  constructor(public readonly currentStatus: string | null) {
-    super('The claim status was changed by someone else');
-    this.name = 'StatusConflictError';
-  }
-}
-
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
 // Attachment payload we send when creating (our own upload to Storage).
@@ -49,10 +41,24 @@ export interface Claim {
   updatedAt: string;
 }
 
+/** PATCH status answered 409: another user changed the claim first. `currentStatus` is the real one (null if the body had none). */
+export class StatusConflictError extends Error {
+  constructor(message: string, public currentStatus: string | null) {
+    super(message);
+    this.name = 'StatusConflictError';
+  }
+}
+
 async function fail(response: Response, fallback: string): Promise<never> {
   const error = await response.json().catch(() => ({}));
   // The backend sends `{ success: false, error }`; `message` is kept for other error shapes.
   throw new Error((typeof error.error === 'string' && error.error) || error.message || fallback);
+}
+
+function conflictStatus(body: { currentStatus?: unknown; data?: { currentStatus?: unknown; status?: unknown } } | null): string | null {
+  const candidates = [body?.currentStatus, body?.data?.currentStatus, body?.data?.status];
+  const found = candidates.find((v) => typeof v === 'string');
+  return typeof found === 'string' ? found : null;
 }
 
 // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
@@ -98,9 +104,8 @@ export const claimsService = {
 
   /**
    * PATCH /claims/:id/status { status, expectedStatus, note } (backend Swagger; SUPER_ADMIN only, enforced server-side).
-   * Status and internal note are saved together in this one request; the note is never returned to airline clients.
-   * 409 (someone changed the status since we read it) -> StatusConflictError with the real current status.
-   * Returns the status the backend saved (from the response's claim), or null if the response has none.
+   * `expectedStatus` must be the status we last read: otherwise the backend answers 409 with the real `currentStatus`
+   * (thrown here as StatusConflictError). The note is always internal. Returns the saved status, or null if the response has none.
    */
   async updateStatus(id: string, body: StatusUpdateBody): Promise<string | null> {
     const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/status`, {
@@ -108,9 +113,9 @@ export const claimsService = {
       body: JSON.stringify(body),
     });
     if (response.status === 409) {
-      const json = await response.json().catch(() => ({}));
-      const current = json?.currentStatus ?? json?.data?.currentStatus;
-      throw new StatusConflictError(typeof current === 'string' ? current : null);
+      const err = await response.json().catch(() => ({}));
+      const message = typeof err.message === 'string' && err.message ? err.message : 'The claim status was changed by someone else';
+      throw new StatusConflictError(message, conflictStatus(err));
     }
     if (!response.ok) await fail(response, 'Failed to update claim status');
     const json = await response.json().catch(() => null);

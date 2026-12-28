@@ -4,7 +4,7 @@ import {
   BACKEND_TYPE_ALIASES,
   CLAIMS_VIEW_ALL_ROLES,
   CLAIM_STATUSES,
-  CLAIM_STATUS_TRANSITIONS,
+  CLAIM_TRANSITIONS,
   CLAIM_NUMBER,
   CLAIM_SCHEMAS,
   CLAIM_TYPE_ABBR,
@@ -144,7 +144,7 @@ export const canAccessClaim = (
 };
 
 /** Next statuses the Swagger allows from `from`. Empty when the claim cannot move. */
-export const allowedStatusTransitions = (from: string): string[] => [...(CLAIM_STATUS_TRANSITIONS[from] ?? [])];
+export const allowedStatusTransitions = (from: string): string[] => [...(CLAIM_TRANSITIONS[from] ?? [])];
 
 /** Only ARTS (backend: SUPER_ADMIN) may change a claim's status. */
 export const canChangeClaimStatus = canViewAllClaims;
@@ -159,21 +159,20 @@ export const visibleEvents = <E extends { internal: boolean }>(events: E[], user
 /** Agreed with backend: `ClaimStatusUpdate.note` maxLength. */
 export const INTERNAL_NOTE_MAX = 2000;
 
-/** Same as allowedStatusTransitions (one map: CLAIM_STATUS_TRANSITIONS in claims.config). */
-export const nextStatuses = allowedStatusTransitions;
-
 /** PATCH /claims/:id/status body. `expectedStatus` = the status last read (backend answers 409 if it changed). */
 export interface StatusUpdateBody { status: string; expectedStatus: string; note: string | null }
 
+export const allowedTransitions = (status: string): readonly string[] => allowedStatusTransitions(status);
+
 /**
- * Builds the PATCH body. The note is always internal for the backend: it is stored with this status event in the
- * same request and never returned to airline clients.
+ * Builds the PATCH /claims/:id/status body. `expectedStatus` is the status we last read: the backend
+ * answers 409 if someone else changed it. The note is always internal (never shown to the client).
  */
 export function buildStatusUpdate(currentStatus: string, status: string, note: string):
   { ok: true; body: StatusUpdateBody } | { ok: false; error: string } {
   if (!status) return { ok: false, error: 'Select a status' };
   if (status === currentStatus) return { ok: false, error: 'Select a status different from the current one' };
-  if (!nextStatuses(currentStatus).includes(status)) return { ok: false, error: 'This status change is not allowed' };
+  if (!allowedTransitions(currentStatus).includes(status)) return { ok: false, error: 'This status change is not allowed' };
   const trimmed = note.trim();
   if (trimmed.length > INTERNAL_NOTE_MAX) return { ok: false, error: `Internal note must be ${INTERNAL_NOTE_MAX} characters or fewer` };
   return { ok: true, body: { status, expectedStatus: currentStatus, note: trimmed || null } };

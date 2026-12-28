@@ -45,8 +45,8 @@ export const CLAIM_STATUSES = [
 ] as const;
 export const INITIAL_CLAIM_STATUS = 'open';
 
-/** Allowed PATCH transitions from Swagger. Unknown and closed statuses have none. */
-export const CLAIM_STATUS_TRANSITIONS: Record<string, readonly string[]> = {
+// Transitions the backend accepts (PATCH /claims/:id/status). Anything else is refused server-side.
+export const CLAIM_TRANSITIONS: Record<string, readonly string[]> = {
   open: ['inReview'],
   inReview: ['awaitingYou', 'settled', 'closed'],
   awaitingYou: ['inReview', 'settled', 'closed'],

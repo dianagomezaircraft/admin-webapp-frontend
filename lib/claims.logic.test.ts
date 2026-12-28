@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CLAIM_SCHEMAS, CLAIM_TYPES, type ClaimType } from './claims.config';
 import {
-  allowedStatusTransitions, buildClaimData, buildClaimNumber, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus,
-  canViewAllClaims, formValuesDiffer, INTERNAL_NOTE_MAX, isValidClaimNumber, nextStatuses, safeStorageFileName,
+  allowedStatusTransitions, allowedTransitions, buildClaimData, buildClaimNumber, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, canViewAllClaims,
+  formValuesDiffer, INTERNAL_NOTE_MAX, isValidClaimNumber, safeStorageFileName,
   validateAll, validateFile, validateStep, visibleEvents, visibleFields, type Values,
 } from './claims.logic';
 
@@ -177,20 +177,30 @@ describe('internal status notes', () => {
     expect(canChangeClaimStatus({ role: 'ADMIN', airlineId: 'a' })).toBe(false);
   });
 
-  it('sends { status, expectedStatus, note } with the trimmed note (backend contract, no `internal` flag)', () => {
+  it('allowedTransitions follows the backend rules; unknown or closed has none', () => {
+    expect(allowedTransitions('open')).toEqual(['inReview']);
+    expect(allowedTransitions('inReview')).toEqual(['awaitingYou', 'settled', 'closed']);
+    expect(allowedTransitions('awaitingYou')).toEqual(['inReview', 'settled', 'closed']);
+    expect(allowedTransitions('settled')).toEqual(['closed']);
+    expect(allowedTransitions('closed')).toEqual([]);
+    expect(allowedTransitions('algo-raro')).toEqual([]);
+  });
+
+  it('a typed note is sent trimmed, with expectedStatus and no internal flag', () => {
     expect(buildStatusUpdate('open', 'inReview', '  check engine logs  ')).toEqual({
       ok: true, body: { status: 'inReview', expectedStatus: 'open', note: 'check engine logs' },
     });
   });
 
-  it('without a note sends note: null', () => {
+  it('without a note, note is null', () => {
     expect(buildStatusUpdate('open', 'inReview', '   ')).toEqual({ ok: true, body: { status: 'inReview', expectedStatus: 'open', note: null } });
   });
 
-  it('rejects empty, unchanged status and an over-long note (2000 is the backend maxLength)', () => {
-    expect(INTERNAL_NOTE_MAX).toBe(2000);
+  it('rejects empty, unchanged, not-allowed status and an over-long note', () => {
+    expect(INTERNAL_NOTE_MAX).toBe(2000); // backend maxLength
     expect(buildStatusUpdate('open', '', 'x')).toEqual({ ok: false, error: 'Select a status' });
     expect(buildStatusUpdate('open', 'open', 'x').ok).toBe(false);
+    expect(buildStatusUpdate('open', 'closed', 'x')).toEqual({ ok: false, error: 'This status change is not allowed' });
     expect(buildStatusUpdate('inReview', 'closed', 'x'.repeat(INTERNAL_NOTE_MAX + 1)).ok).toBe(false);
     expect(buildStatusUpdate('inReview', 'closed', 'x'.repeat(INTERNAL_NOTE_MAX)).ok).toBe(true);
   });
@@ -198,17 +208,6 @@ describe('internal status notes', () => {
   it('rejects a transition the backend does not allow', () => {
     expect(buildStatusUpdate('open', 'closed', '')).toEqual({ ok: false, error: 'This status change is not allowed' });
   });
-});
-
-describe('nextStatuses (backend transitions)', () => {
-  it.each([
-    ['open', ['inReview']],
-    ['inReview', ['awaitingYou', 'settled', 'closed']],
-    ['awaitingYou', ['inReview', 'settled', 'closed']],
-    ['settled', ['closed']],
-    ['closed', []],
-    ['someFutureStatus', []],
-  ])('%s -> %j', (from, to) => expect(nextStatuses(from)).toEqual(to));
 });
 
 describe('buildHistory', () => {

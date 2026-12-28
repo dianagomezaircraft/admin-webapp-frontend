@@ -7,7 +7,7 @@
  *   CLAIMS_IT_CLAIM_ID       UUID or number of a test claim of that airline, not "closed"
  */
 import { describe, expect, it } from 'vitest';
-import { nextStatuses } from '../lib/claims.logic';
+import { allowedTransitions } from '../lib/claims.logic';
 
 const env = {
   api: process.env.CLAIMS_IT_API_URL,
@@ -33,7 +33,7 @@ describe.skipIf(!configured)('internal note is never returned to the airline cli
     const before = await api(env.arts!, claimPath);
     expect(before.status).toBe(200);
     const current: string = before.json.data.status;
-    const next = nextStatuses(current)[0];
+    const next = allowedTransitions(current)[0];
     expect(next, `test claim is "${current}": it needs a status with an allowed next step (not closed)`).toBeTruthy();
 
     const note = `IT-NOTE-${Date.now()}-<script>alert(1)</script>`;
