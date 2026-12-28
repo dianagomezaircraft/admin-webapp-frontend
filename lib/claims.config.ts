@@ -35,7 +35,7 @@ export const CLAIM_NUMBER = {
 } as const;
 
 // PENDING ARTS: status catalog. Ids are the ones the existing backend returns (seen in real data);
-// unknown ids fall back to a humanized label. Status is changed from the claim detail page (select + confirm modal).
+// unknown ids fall back to a humanized label. ARTS changes status from the claim detail page (select + confirm modal, optional internal note).
 export const CLAIM_STATUSES = [
   { id: 'open', label: 'Open', variant: 'blue' },
   { id: 'inReview', label: 'In review', variant: 'yellow' },
@@ -45,8 +45,8 @@ export const CLAIM_STATUSES = [
 ] as const;
 export const INITIAL_CLAIM_STATUS = 'open';
 
-/** Allowed PATCH transitions from Swagger. Unknown and closed statuses have none. */
-export const CLAIM_STATUS_TRANSITIONS: Record<string, readonly string[]> = {
+// Transitions the backend accepts (PATCH /claims/:id/status). Anything else is refused server-side.
+export const CLAIM_TRANSITIONS: Record<string, readonly string[]> = {
   open: ['inReview'],
   inReview: ['awaitingYou', 'settled', 'closed'],
   awaitingYou: ['inReview', 'settled', 'closed'],

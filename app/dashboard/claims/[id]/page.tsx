@@ -1,22 +1,28 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { notFound, useParams } from 'next/navigation';
 import Link from 'next/link';
-import { AlertCircle, ArrowLeft, Loader2, Paperclip, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Loader2, Lock, X } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { Label } from '@/components/ui/Label';
+import { Textarea } from '@/components/ui/Textarea';
 import { ClaimHistory } from '@/components/claims/ClaimHistory';
-import { ClaimStatusConflictError, claimsService, type Claim } from '@/lib/claims';
-import { authService, type User } from '@/lib/auth';
-import { allowedStatusTransitions, buildHistory, canAccessClaim, canViewAllClaims, statusLabel } from '@/lib/claims.logic';
+import { claimsService, StatusConflictError, type Claim } from '@/lib/claims';
+import { authService } from '@/lib/auth';
+import { allowedTransitions, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
 import { CLAIM_DETAIL_FIELDS, CLAIM_TYPES } from '@/lib/claims.config';
+import { ClaimAttachments } from '@/components/claims/ClaimAttachments';
+
+const SHOWN_ELSEWHERE = ['time', 'date', 'airline', 'type'];
 
 const show = (v: string | boolean | null | undefined) => (typeof v === 'boolean' ? (v ? 'Yes' : 'No') : v);
 
-function StatusConfirmModal({ number, from, to, saving, error, onConfirm, onClose }: {
-  number: string; from: string; to: string; saving: boolean; error: string | null; onConfirm: () => void; onClose: () => void;
+function StatusConfirmModal({ number, from, to, note, onNoteChange, saving, error, onConfirm, onClose }: {
+  number: string; from: string; to: string; note: string; onNoteChange: (note: string) => void;
+  saving: boolean; error: string | null; onConfirm: () => void; onClose: () => void;
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !saving && onClose();
@@ -38,6 +44,24 @@ function StatusConfirmModal({ number, from, to, saving, error, onConfirm, onClos
             <p className="text-sm text-gray-700">
               Claim <span className="font-mono font-semibold">{number}</span> will change from <strong>{from}</strong> to <strong>{to}</strong>.
             </p>
+            <div className="rounded-md border border-yellow-300 bg-yellow-50 p-4">
+              <Label htmlFor="internal-note" className="flex items-center gap-1.5">
+                <Lock className="w-4 h-4 text-yellow-700" /> Internal note <span className="font-normal text-gray-500">(optional)</span>
+              </Label>
+              <Textarea
+                id="internal-note"
+                className="bg-white"
+                value={note}
+                maxLength={INTERNAL_NOTE_MAX}
+                disabled={saving}
+                placeholder="Only visible to ARTS"
+                onChange={(e) => onNoteChange(e.target.value)}
+              />
+              <p className="mt-1 text-xs text-yellow-800">
+                Never shown to the client: not in the app and not in their claim queries.
+                {note.trim() && ' This status change will only appear in the ARTS history.'}
+              </p>
+            </div>
             {error && (
               <div role="alert" className="flex items-start space-x-2 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded text-sm">
                 <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
@@ -62,51 +86,53 @@ export default function ClaimDetailPage() {
   const [claim, setClaim] = useState<Claim | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [canViewAll, setCanViewAll] = useState(false);
-  const [viewer, setViewer] = useState<User | null>(null);
+  const [user, setUser] = useState<ReturnType<typeof authService.getUser>>(null);
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
-  const [conflictMessage, setConflictMessage] = useState<string | null>(null);
+  const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [refreshWarning, setRefreshWarning] = useState(false);
+  const [conflictNotice, setConflictNotice] = useState<string | null>(null);
 
   const closeModal = useCallback(() => {
     setPendingStatus(null);
+    setNote('');
     setStatusError(null);
   }, []);
 
   const confirmStatus = async () => {
-    const expectedStatus = claim?.status;
-    if (saving || !pendingStatus || !expectedStatus) return; // no double submit
+    if (saving || !pendingStatus || !claim) return; // no double submit
+    // A typed note is always sent as internal (ARTS only); without one the change is a normal event.
+    const update = buildStatusUpdate(claim.status, pendingStatus, note);
+    if (!update.ok) {
+      setStatusError(update.error);
+      return;
+    }
     setSaving(true);
     setStatusError(null);
-    setConflictMessage(null);
+    setConflictNotice(null);
     try {
       // Update badge/select right away from the PATCH response; the GET below fills in the History.
-      const saved = await claimsService.updateStatus(id, pendingStatus, expectedStatus);
+      // PATCH uses the UUID: the URL param may be the readable number.
+      const saved = await claimsService.updateStatus(claim.id, update.body);
       setClaim((c) => (c ? { ...c, status: saved ?? pendingStatus } : c));
     } catch (err) {
-      if (err instanceof ClaimStatusConflictError) {
-        const current = err.currentStatus;
-        if (current) setClaim((c) => (c ? { ...c, status: current } : c));
-        setConflictMessage(
-          current
-            ? `Someone else updated this claim. It is now ${statusLabel(current).label}.`
-            : 'Someone else updated this claim. Reload and try again.',
-        );
-        setSaving(false);
+      if (err instanceof StatusConflictError) {
+        // Someone else changed it first: tell the user and show the real status.
+        const to = err.currentStatus ? ` to ${statusLabel(err.currentStatus).label}` : '';
+        setConflictNotice(`Another user already changed this claim${to}. Showing the current status.`);
         closeModal();
-        if (current) {
-          try {
-            const fresh = await claimsService.getById(id);
-            if (fresh) setClaim(fresh);
-          } catch {
-            setRefreshWarning(true);
-          }
+        const real = err.currentStatus;
+        if (real) setClaim((c) => (c ? { ...c, status: real } : c)); // correct even if the reload below fails
+        try {
+          const fresh = await claimsService.getById(id);
+          if (fresh) setClaim(fresh);
+        } catch {
+          setConflictNotice((n) => `${n} We couldn't refresh the History: reload to see it.`);
         }
-        return;
+      } else {
+        setStatusError("We couldn't update the status. Please try again.");
       }
-      setStatusError("We couldn't update the status. Please try again.");
       setSaving(false);
       return;
     }
@@ -125,9 +151,7 @@ export default function ClaimDetailPage() {
     claimsService
       .getById(id)
       .then((c) => {
-        const user = authService.getUser();
-        setViewer(user);
-        setCanViewAll(canViewAllClaims(user));
+        setUser(authService.getUser());
         setClaim(c);
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load claim'))
@@ -148,9 +172,11 @@ export default function ClaimDetailPage() {
     </Link>
   );
 
-  const airlineId = claim?.airline?.id;
-  const hidden = !!claim && !!viewer && !!airlineId && !canAccessClaim(viewer, claim);
-  if (error || !claim || hidden) {
+  // GET returned 404/403, or the claim belongs to another airline: real 404 page.
+  const foreign = !!claim && !!user && !!claim.airline?.id && !canAccessClaim(user, claim);
+  if (!error && (!claim || foreign)) notFound();
+
+  if (error || !claim) {
     return (
       <div className="space-y-4">
         {back}
@@ -171,13 +197,12 @@ export default function ClaimDetailPage() {
       label: 'Date and time of incident',
       value: claim.lossDate ? `${new Date(claim.lossDate).toLocaleDateString(undefined, { timeZone: 'UTC' })}${time ? ' ' + time : ''}` : null,
     },
-    ...CLAIM_DETAIL_FIELDS.map((f) => ({ label: f.label, value: show(claim.form?.[f.key]) })),
+    // Every field the client sent; those already shown above (airline, date, time, type) are skipped.
+    ...claimFormRows(claim.form, CLAIM_DETAIL_FIELDS, SHOWN_ELSEWHERE).map((r) => ({ label: r.label, value: show(r.value) })),
   ].filter((r) => r.value !== null && r.value !== undefined && r.value !== '');
 
-  // Swagger hides internal notes from airline users. This filter is a second check if one still arrives.
-  const events = buildHistory((claim.events ?? []).filter((e) => canViewAll || !e.internal));
-  const attachments = claim.attachments ?? [];
-  const nextStatuses = allowedStatusTransitions(claim.status);
+  // Internal notes are for ARTS only; the backend also strips them for airline users.
+  const events = buildHistory(visibleEvents(claim.events ?? [], user));
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -188,28 +213,26 @@ export default function ClaimDetailPage() {
           <Badge variant={st.variant}>{st.label}</Badge>
           <Badge variant="gray">{CLAIM_TYPES.find((t) => t.id === claim.type)?.label ?? claim.type}</Badge>
         </div>
-        {/* PENDING ARTS: who can change status. Backend must enforce the permission too. */}
-        {canViewAll && (
+        {/* ARTS only (SUPER_ADMIN). The backend enforces the permission too. */}
+        {canChangeClaimStatus(user) && allowedTransitions(claim.status).length > 0 && (
           <div className="mt-3 flex items-center gap-2">
             <label htmlFor="claim-status" className="text-sm font-medium text-gray-700">Status</label>
             <select
               id="claim-status"
               value={claim.status}
-              disabled={saving || nextStatuses.length === 0}
+              disabled={saving}
               onChange={(e) => e.target.value !== claim.status && setPendingStatus(e.target.value)}
               className="px-3 py-1.5 border border-gray-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50"
             >
               <option value={claim.status}>{st.label}</option>
-              {nextStatuses.map((statusId) => (
-                <option key={statusId} value={statusId}>{statusLabel(statusId).label}</option>
-              ))}
+              {allowedTransitions(claim.status).map((sid) => <option key={sid} value={sid}>{statusLabel(sid).label}</option>)}
             </select>
           </div>
         )}
-        {conflictMessage && (
+        {conflictNotice && (
           <div role="alert" className="mt-3 flex items-start space-x-2 bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded text-sm">
             <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-            <span className="flex-1">{conflictMessage}</span>
+            <span>{conflictNotice}</span>
           </div>
         )}
         {refreshWarning && (
@@ -236,28 +259,7 @@ export default function ClaimDetailPage() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader><CardTitle>Attachments</CardTitle></CardHeader>
-        <CardContent>
-          {attachments.length === 0 ? (
-            <p className="text-sm text-gray-600">No attachments</p>
-          ) : (
-            <ul className="space-y-2">
-              {attachments.map((a) => (
-                <li key={a.id} className="flex items-center gap-2 text-sm">
-                  <Paperclip className="w-4 h-4 text-gray-400" />
-                  {a.url ? (
-                    <a href={a.url} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">{a.name}</a>
-                  ) : (
-                    <span>{a.name}</span>
-                  )}
-                  <span className="text-gray-500">{a.sizeLabel}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+      <ClaimAttachments attachments={claim.attachments ?? []} getUrl={(attachmentId) => claimsService.getAttachmentUrl(claim.id, attachmentId)} />
 
       <ClaimHistory events={events} />
 
@@ -268,6 +270,8 @@ export default function ClaimDetailPage() {
           number={claim.number}
           from={st.label}
           to={statusLabel(pendingStatus).label}
+          note={note}
+          onNoteChange={(v) => { setNote(v); setStatusError(null); }}
           saving={saving}
           error={statusError}
           onConfirm={confirmStatus}

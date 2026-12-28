@@ -41,13 +41,11 @@ export interface Claim {
   updatedAt: string;
 }
 
-/** Swagger uses `error` on validation failures and `currentStatus` on a stale status update. */
-export class ClaimStatusConflictError extends Error {
-  currentStatus: string | null;
-  constructor(currentStatus: string | null) {
-    super('Someone else updated this claim.');
-    this.name = 'ClaimStatusConflictError';
-    this.currentStatus = currentStatus;
+/** PATCH status answered 409: another user changed the claim first. `currentStatus` is the real one (null if the body had none). */
+export class StatusConflictError extends Error {
+  constructor(message: string, public currentStatus: string | null) {
+    super(message);
+    this.name = 'StatusConflictError';
   }
 }
 
@@ -63,6 +61,9 @@ function conflictStatus(body: { currentStatus?: unknown; data?: { currentStatus?
   return typeof found === 'string' ? found : null;
 }
 
+// Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
+const normalize = (c: Claim): Claim => ({ ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type });
+
 export const claimsService = {
   /**
    * GET /claims (backend Swagger): server-side filters + paging. Airline users only get their airline;
@@ -74,33 +75,51 @@ export const claimsService = {
     const response = await fetchWithAuth(`${API_URL}/claims?${qs}`, { signal });
     if (!response.ok) await fail(response, 'Failed to fetch claims');
     const body = (await response.json()) as ListClaimsResponse<Claim>;
-    // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
-    return { ...body, data: body.data.map((c) => ({ ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type })) };
+    return { ...body, data: body.data.map(normalize) };
   },
 
-  /** GET /claims/:id (confirmed in the backend Swagger). 404 -> null. */
+  /** GET /claims/:id. Server-scoped: a claim of another airline comes back as 403/404, which we treat as "not found". */
   async getById(id: string): Promise<Claim | null> {
     const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}`);
-    if (response.status === 404) return null;
+    if (response.status === 404 || response.status === 403) return null;
     if (!response.ok) await fail(response, 'Failed to fetch claim');
-    const c = (await response.json()).data as Claim;
-    return { ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type };
+    return normalize((await response.json()).data);
   },
 
-  // PATCH /claims/:id/status { status, expectedStatus } — Swagger requires both (SUPER_ADMIN only).
-  /** Returns the status the backend saved (from the response's claim), or null if the response has none. */
-  async updateStatus(id: string, status: string, expectedStatus: string): Promise<string | null> {
+  /**
+   * PATCH /claims/:id/status { status, expectedStatus, note } (backend Swagger; SUPER_ADMIN only, enforced server-side).
+   * `expectedStatus` must be the status we last read: otherwise the backend answers 409 with the real `currentStatus`
+   * (thrown here as StatusConflictError). The note is always internal. Returns the saved status, or null if the response has none.
+   */
+  async updateStatus(id: string, body: { status: string; expectedStatus: string; note: string | null }): Promise<string | null> {
     const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
-      body: JSON.stringify({ status, expectedStatus }),
+      body: JSON.stringify(body),
     });
     if (response.status === 409) {
-      const body = await response.json().catch(() => null);
-      throw new ClaimStatusConflictError(conflictStatus(body));
+      const err = await response.json().catch(() => ({}));
+      const message = typeof err.message === 'string' && err.message ? err.message : 'The claim status was changed by someone else';
+      throw new StatusConflictError(message, conflictStatus(err));
     }
     if (!response.ok) await fail(response, 'Failed to update claim status');
-    const body = await response.json().catch(() => null);
-    return typeof body?.data?.status === 'string' ? body.data.status : null;
+    const json = await response.json().catch(() => null);
+    return typeof json?.data?.status === 'string' ? json.data.status : null;
+  },
+
+  /**
+   * GET /claims/:id/attachments/:attachmentId/url — a short-lived signed download URL. Call it on every
+   * download click and never store or render the result: it expires. The response shape is not in the
+   * Swagger, so `data.url`, `data.signedUrl` and top-level `url` are accepted (confirm against the backend).
+   */
+  async getAttachmentUrl(claimId: string, attachmentId: string): Promise<string> {
+    const response = await fetchWithAuth(
+      `${API_URL}/claims/${encodeURIComponent(claimId)}/attachments/${encodeURIComponent(attachmentId)}/url`,
+    );
+    if (!response.ok) await fail(response, 'Failed to get download link');
+    const json = await response.json().catch(() => null);
+    const url = [json?.data?.url, json?.data?.signedUrl, json?.url].find((u) => typeof u === 'string' && u);
+    if (!url) throw new Error('Download link unavailable');
+    return url;
   },
 
   // NOT CONNECTED: create/uploadAttachments are not called while CLAIMS_SUBMIT_ENABLED is false,
