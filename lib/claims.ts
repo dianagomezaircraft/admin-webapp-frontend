@@ -62,7 +62,24 @@ function conflictStatus(body: { currentStatus?: unknown; data?: { currentStatus?
 }
 
 // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
-const normalize = (c: Claim): Claim => ({ ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type });
+// The backend names event fields differently from what the History component reads: map them once here.
+type BackendEvent = ClaimEvent & {
+  toStatus?: string | null;
+  internalNote?: { body: string } | null;
+  createdByUser?: { firstName?: string; lastName?: string; email?: string } | null;
+};
+const normalizeEvent = (e: BackendEvent): ClaimEvent => ({
+  ...e,
+  status: e.status ?? e.toStatus ?? null,
+  note: e.note ?? e.internalNote?.body ?? null,
+  internal: e.internal ?? !!e.internalNote,
+  actor: e.actor ?? e.createdByUser ?? null,
+});
+const normalize = (c: Claim): Claim => ({
+  ...c,
+  type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type,
+  events: (c.events ?? []).map((e) => normalizeEvent(e as BackendEvent)),
+});
 
 export const claimsService = {
   /**
