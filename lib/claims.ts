@@ -2,7 +2,7 @@
 import { fetchWithAuth } from './auth';
 import { supabase } from './supabase';
 import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, type ClaimType } from './claims.config';
-import type { ListClaimsParams, ListClaimsResponse } from './claims.logic';
+import { safeStorageFileName, type ListClaimsParams, type ListClaimsResponse } from './claims.logic';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -51,7 +51,14 @@ export class StatusConflictError extends Error {
 
 async function fail(response: Response, fallback: string): Promise<never> {
   const error = await response.json().catch(() => ({}));
-  throw new Error(error.message || fallback);
+  const message = typeof error.message === 'string' ? error.message : typeof error.error === 'string' ? error.error : '';
+  throw new Error(message || fallback);
+}
+
+function conflictStatus(body: { currentStatus?: unknown; data?: { currentStatus?: unknown; status?: unknown } } | null): string | null {
+  const candidates = [body?.currentStatus, body?.data?.currentStatus, body?.data?.status];
+  const found = candidates.find((v) => typeof v === 'string');
+  return typeof found === 'string' ? found : null;
 }
 
 // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
@@ -60,7 +67,7 @@ const normalize = (c: Claim): Claim => ({ ...c, type: BACKEND_TYPE_ALIASES[c.typ
 export const claimsService = {
   /**
    * GET /claims (backend Swagger): server-side filters + paging. Airline users only get their airline;
-   * `airlineId` is honoured for SUPER_ADMIN only. Date range is not supported by the backend yet.
+   * `airlineId` is honoured for SUPER_ADMIN only. `dateFrom`/`dateTo` filter the incident date.
    */
   async list(params: ListClaimsParams, signal?: AbortSignal): Promise<ListClaimsResponse<Claim>> {
     const qs = new URLSearchParams();
@@ -91,7 +98,8 @@ export const claimsService = {
     });
     if (response.status === 409) {
       const err = await response.json().catch(() => ({}));
-      throw new StatusConflictError(err.message || 'The claim status was changed by someone else', err.currentStatus ?? err.data?.currentStatus ?? null);
+      const message = typeof err.message === 'string' && err.message ? err.message : 'The claim status was changed by someone else';
+      throw new StatusConflictError(message, conflictStatus(err));
     }
     if (!response.ok) await fail(response, 'Failed to update claim status');
     const json = await response.json().catch(() => null);
@@ -141,7 +149,7 @@ export const claimsService = {
     onProgress?: (done: number, total: number) => void,
   ): Promise<ClaimAttachment[]> {
     const jobs = (Object.entries(files) as ['photos' | 'other_files', File[]][]).flatMap(([fieldKey, list]) =>
-      list.map((file, i) => ({ fieldKey, file, path: `${requestId}/${fieldKey}/${i}-${file.name.replace(/[^\w.-]/g, '_')}` })),
+      list.map((file, i) => ({ fieldKey, file, path: `${requestId}/${fieldKey}/${i}-${safeStorageFileName(file.name)}` })),
     );
     const uploaded: string[] = [];
     const result: ClaimAttachment[] = [];

@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -13,6 +13,9 @@ import { airlinesService, type Airline } from '@/lib/airlines';
 import { authService } from '@/lib/auth';
 import {
   canViewAllClaims,
+  debounce,
+  hasClaimFilters,
+  normalizeClaimId,
   parseClaimFilters,
   serializeClaimFilters,
   toApiParams,
@@ -35,7 +38,7 @@ const formatDate = (iso: string | null | undefined, utc = false) => {
 
 const selectClass = 'px-4 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500';
 
-const SEARCH_DEBOUNCE_MS = 400;
+const SEARCH_DEBOUNCE_MS = 300;
 
 type ListResult = { key: string; data?: ListClaimsResponse<Claim>; error?: string };
 
@@ -75,7 +78,8 @@ function ClaimsList() {
   const [prevQ, setPrevQ] = useState(filters.q);
   if (filters.q !== prevQ) {
     setPrevQ(filters.q);
-    setQInput(filters.q ?? '');
+    // Keep what the user is typing (spaces, lower case) when the URL only holds its normalized form.
+    if (normalizeClaimId(qInput) !== (filters.q ?? '')) setQInput(filters.q ?? '');
   }
 
   const navigate = (next: ClaimFilters, mode: 'push' | 'replace' = 'push') => {
@@ -137,21 +141,23 @@ function ClaimsList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- navigate/filters only matter through `params`/`requestKey`
   }, [blocked, requestKey]);
 
+  // Debounced: only the last keystroke within SEARCH_DEBOUNCE_MS reaches the URL (and so the backend).
+  const searchRef = useRef<(q: string) => void>(() => {});
   useEffect(() => {
-    if (qInput.trim() === (filters.q ?? '')) return;
-    const t = setTimeout(() => navigate({ ...filters, q: qInput.trim() || undefined, page: 1 }, 'replace'), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- navigate is recreated each render
-  }, [qInput, filters]);
+    searchRef.current = (q) => navigate({ ...filters, q: q || undefined, page: 1 }, 'replace');
+  });
+  const debouncedSearch = useMemo(() => debounce((v: string) => searchRef.current(normalizeClaimId(v)), SEARCH_DEBOUNCE_MS), []);
+  useEffect(() => debouncedSearch.cancel, [debouncedSearch]);
 
   const current = result?.key === requestKey ? result : null;
   const data = current?.data;
   const error = failedAirlines ? airlinesError?.message : current?.error;
   const loading = !error && !data;
-  const hasFilters = !!(filters.q || filters.type || filters.status || (airlineCode && airlineFound));
+  const hasFilters = hasClaimFilters(filters, !!(airlineCode && airlineFound));
 
   const retry = () => (failedAirlines ? setAirlinesAttempt((n) => n + 1) : setClaimsAttempt((n) => n + 1));
   const clearFilters = () => {
+    debouncedSearch.cancel();
     setQInput('');
     navigate({ page: 1 });
   };
@@ -211,7 +217,7 @@ function ClaimsList() {
                 placeholder="Search by claim number, registration, reporter or location..."
                 className="pl-10"
                 value={qInput}
-                onChange={(e) => setQInput(e.target.value)}
+                onChange={(e) => { setQInput(e.target.value); debouncedSearch(e.target.value); }}
               />
             </div>
             <select className={selectClass} value={filters.type ?? ''} onChange={(e) => setFilter({ type: CLAIM_TYPES.find((t) => t.id === e.target.value)?.id })}>

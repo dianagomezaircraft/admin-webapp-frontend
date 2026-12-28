@@ -84,14 +84,14 @@ export default function AirlinesPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-900">Airlines</h2>
-          <p className="text-gray-600 mt-1">Manage airline tenants</p>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-2xl font-bold tracking-tight text-gray-900">Airlines</h2>
+          <p className="mt-1 text-sm text-gray-600">Manage airline tenants</p>
         </div>
-        <Link href="/dashboard/airlines/new">
+        <Link href="/dashboard/airlines/new" className="shrink-0 self-start sm:self-auto">
           <Button>
-            <Plus className="w-4 h-4 mr-2" />
+            <Plus className="h-4 w-4" />
             Add Airline
           </Button>
         </Link>
@@ -102,9 +102,9 @@ export default function AirlinesPage() {
         <Card>
           <CardContent className="p-12 text-center">
             <p className="text-gray-600 mb-4">No airlines found</p>
-            <Link href="/dashboard/airlines/new">
+            <Link href="/dashboard/airlines/new" className="inline-flex">
               <Button>
-                <Plus className="w-4 h-4 mr-2" />
+                <Plus className="h-4 w-4" />
                 Add Your First Airline
               </Button>
             </Link>
@@ -112,73 +112,73 @@ export default function AirlinesPage() {
         </Card>
       ) : (
         /* Airlines Grid */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {airlines.map((airline) => (
-            <Card key={airline.id} className="hover:shadow-md transition-shadow">
-              <CardContent className="p-6">
-                <div className="flex items-start justify-between mb-4">
-                  <div className="flex items-center space-x-3">
-                    <div 
-                      className="w-12 h-12 rounded-lg flex items-center justify-center"
-                      style={{ backgroundColor: `${airline.branding.primaryColor}20` }}
-                    >
-                      {airline.logo ? (
-                        <img 
-                          src={airline.logo} 
-                          alt={airline.name} 
-                          className="w-10 h-10 rounded object-cover"
-                        />
-                      ) : (
-                        <span 
-                          className="text-lg font-bold"
-                          style={{ color: airline.branding.primaryColor }}
-                        >
-                          {airline.code}
-                        </span>
-                      )}
-                    </div>
-                    <div>
-                      <h3 className="font-semibold text-gray-900">{airline.name}</h3>
-                      <p className="text-sm text-gray-500">{airline.code}</p>
-                    </div>
+            <Card key={airline.id} className="flex h-full flex-col transition-shadow hover:shadow-md">
+              <CardContent className="flex h-full flex-col gap-4 !p-5">
+                <div className="flex items-start gap-3">
+                  <div
+                    className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg"
+                    style={{ backgroundColor: `${airline.branding.primaryColor}20` }}
+                  >
+                    {airline.logo ? (
+                      <img
+                        src={airline.logo}
+                        alt=""
+                        className="h-8 w-8 object-contain"
+                      />
+                    ) : (
+                      <span
+                        className="px-1 text-center text-[11px] font-bold leading-none tracking-wide"
+                        style={{ color: airline.branding.primaryColor }}
+                      >
+                        {airline.code}
+                      </span>
+                    )}
                   </div>
-                  <Badge variant={airline.active ? 'green' : 'gray'}>
-                    {airline.active ? 'Active' : 'Inactive'}
-                  </Badge>
+                  <div className="min-w-0 flex-1 pt-0.5">
+                    <h3 className="line-clamp-2 text-base font-semibold leading-5 text-gray-900" title={airline.name}>
+                      {airline.name}
+                    </h3>
+                    <p className="mt-0.5 truncate text-sm leading-5 text-gray-500">{airline.code}</p>
+                  </div>
+                  <span className="shrink-0">
+                    <Badge variant={airline.active ? 'green' : 'gray'}>
+                      {airline.active ? 'Active' : 'Inactive'}
+                    </Badge>
+                  </span>
                 </div>
 
-                <div className="space-y-2 mb-4">
-                  <div className="flex justify-between text-sm">
-                    <span className="text-gray-600">Users</span>
-                    <span className="font-medium text-gray-900">
-                      {airline._count.users}
-                    </span>
+                <dl className="space-y-2 text-sm">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-gray-600">Users</dt>
+                    <dd className="font-medium tabular-nums text-gray-900">{airline._count.users}</dd>
                   </div>
-                  <div className="flex justify-between text-sm">
-                    <span className="text-gray-600">Manuals</span>
-                    <span className="font-medium text-gray-900">
-                      {airline._count.manualChapters}
-                    </span>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-gray-600">Manuals</dt>
+                    <dd className="font-medium tabular-nums text-gray-900">{airline._count.manualChapters}</dd>
                   </div>
-                </div>
+                </dl>
 
-                <div className="flex space-x-2">
-                  <Link href={`/dashboard/airlines/${airline.id}`} className="flex-1">
+                <div className="mt-auto flex items-center gap-2">
+                  <Link href={`/dashboard/airlines/${airline.id}`} className="min-w-0 flex-1">
                     <Button variant="secondary" size="sm" className="w-full">
-                      <Pencil className="w-4 h-4 mr-2" />
+                      <Pencil className="h-4 w-4" />
                       Edit
                     </Button>
                   </Link>
-                  <Button 
-                    variant="danger" 
+                  <Button
+                    variant="danger"
                     size="sm"
+                    className="shrink-0"
+                    aria-label={`Delete ${airline.name}`}
                     onClick={() => handleDelete(airline.id)}
                     disabled={deletingId === airline.id}
                   >
                     {deletingId === airline.id ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="h-4 w-4" />
                     )}
                   </Button>
                 </div>
