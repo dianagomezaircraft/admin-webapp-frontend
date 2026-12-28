@@ -60,7 +60,7 @@ export function ClaimHistory({ events, now }: { events: HistoryEvent[]; now?: Da
                       </div>
                       {(who || e.note || e.internal) && (
                         <div className="mt-1 space-y-0.5 text-xs text-gray-500">
-                          {e.internal && <Badge variant="yellow">Internal</Badge>}
+                          {(e.internal || !!e.note) && <Badge variant="yellow">Internal</Badge>}
                           {who && <p>By {who}</p>}
                           {e.note && <p className="text-gray-600 whitespace-pre-wrap break-words">{e.note}</p>}
                         </div>

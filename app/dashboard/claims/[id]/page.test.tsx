@@ -28,6 +28,7 @@ const open = async (status = 'open') => {
   return screen.findByRole('heading', { name: 'ARTS-2026-000001' });
 };
 const choose = (value: string) => fireEvent.change(screen.getByLabelText('Status'), { target: { value } });
+const noteBox = () => screen.getByLabelText(/Internal note/) as HTMLTextAreaElement;
 const confirmBtn = () => screen.getByRole('button', { name: /Confirm change|Updating/ });
 
 beforeEach(() => { updateStatus.mockReset(); getById.mockReset(); });
@@ -131,5 +132,38 @@ describe('claim status change', () => {
     const alerts = screen.getAllByRole('alert').map((a) => a.textContent).join(' ');
     expect(alerts).toContain('In review');
     expect(alerts).not.toContain('The status was changed');
+  });
+
+  it('the note goes with the status in one request; the modal says only ARTS sees it', async () => {
+    await open();
+    updateStatus.mockResolvedValue('inReview');
+    choose('inReview');
+    expect(screen.getByText(/Only visible to ARTS/)).toBeTruthy();
+    fireEvent.change(noteBox(), { target: { value: '  check engine logs  ' } });
+    fireEvent.click(confirmBtn());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(updateStatus).toHaveBeenCalledExactlyOnceWith('uuid-1', { status: 'inReview', expectedStatus: 'open', note: 'check engine logs' });
+  });
+
+  it('a note over the limit is never cut silently: text kept, counter flagged, nothing sent', async () => {
+    await open();
+    choose('inReview');
+    expect(noteBox().maxLength).toBe(-1);
+    fireEvent.change(noteBox(), { target: { value: 'x'.repeat(2001) } });
+    expect(noteBox().value).toHaveLength(2001);
+    expect(screen.getByText('2001 / 2000').className).toContain('text-red');
+    fireEvent.click(confirmBtn());
+    expect((await screen.findByRole('alert')).textContent).toContain('2000 characters or fewer');
+    expect(updateStatus).not.toHaveBeenCalled();
+  });
+
+  it('an API error keeps the typed note', async () => {
+    await open();
+    updateStatus.mockRejectedValue(new Error('network'));
+    choose('inReview');
+    fireEvent.change(noteBox(), { target: { value: 'Keep me' } });
+    fireEvent.click(confirmBtn());
+    await screen.findByRole('alert');
+    expect(noteBox().value).toBe('Keep me');
   });
 });
