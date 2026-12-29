@@ -43,6 +43,26 @@ Body: `{ "status": "<ClaimStatus>", "expectedStatus": "<ClaimStatus>", "note": s
 
 > Note: the rest of this document predates the real Swagger (e.g. claim number `ARTS-YYYY-NNNNNN`, `majorLoss`, `form` shape). Treat `/api-docs` as the source of truth.
 
+### `GET /claims/agents?active=true` — confirmed (backend Swagger)
+ARTS only; airline users receive 403. `active=true` omits inactive agents.
+- The response body is not in the Swagger; seen against the real server: `{ success, data: [{ id, email, name, active }], count }`. `name` is nullable (`AuthorizedAgent`): the portal then shows the email.
+
+### `PATCH /claims/:id/agent` — confirmed (backend Swagger)
+ARTS only. Body: `{ "agentId": "<uuid>", "expectedAgentId": "<uuid>" | null }`. `expectedAgentId` is `assignedTo.id` as last read (`null` if unassigned).
+- Does not change the claim status. Creates the history event `Agent assigned` with `createdByUser` and `assignedAgent: { id, name }`.
+- Assigning the same agent again creates no second event.
+- 200: the Swagger only says "Claim with assignedTo"; **the exact body is not documented** (the portal reads `data.assignedTo`, falls back to the chosen agent, and re-reads the claim).
+
+| Response | Meaning | Portal |
+|---|---|---|
+| 403 | Airline user | "No permission" |
+| 404 | Claim not found | Generic "couldn't assign" |
+| 422 `code: AGENT_INACTIVE` | Agent is inactive | Says so, reloads the agent list |
+| 422 `code: AGENT_NOT_FOUND` | Unknown agent | Says so, reloads the agent list |
+| 409 with `currentAgent` | Another user changed the agent first | Shows `currentAgent`, re-reads the claim |
+
+Airline claim responses omit `assignedTo` and the assignment event.
+
 ## Claim
 `{ id, claimNumber (unique), type, status, airlineId, airlineCode, airlineName, createdBy, createdAt, updatedAt, data, attachments }`
 

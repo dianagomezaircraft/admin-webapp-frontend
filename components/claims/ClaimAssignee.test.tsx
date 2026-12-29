@@ -82,6 +82,7 @@ describe('ClaimAssignee', () => {
     expect(select().value).toBe(CARLOS.id);
     fireEvent.click(button());
     await waitFor(() => expect(assignAgent).toHaveBeenCalledTimes(2));
+    expect(assignAgent.mock.calls[1]).toEqual(assignAgent.mock.calls[0]); // same body on retry
   });
 
   it('no permission: clear message', async () => {
@@ -99,6 +100,17 @@ describe('ClaimAssignee', () => {
     choose(CARLOS.id);
     fireEvent.click(button());
     expect((await screen.findByRole('alert')).textContent).toContain('no longer active');
+    await waitFor(() => expect(screen.queryByRole('option', { name: CARLOS.name })).toBeNull());
+    expect(select().value).toBe('');
+  });
+
+  it('agent not found: says so and drops them from the list', async () => {
+    await setup();
+    assignAgent.mockRejectedValue(new AssignError('notFound'));
+    listAgents.mockResolvedValue([LAURA]);
+    choose(CARLOS.id);
+    fireEvent.click(button());
+    expect((await screen.findByRole('alert')).textContent).toContain('no longer exists');
     await waitFor(() => expect(screen.queryByRole('option', { name: CARLOS.name })).toBeNull());
     expect(select().value).toBe('');
   });

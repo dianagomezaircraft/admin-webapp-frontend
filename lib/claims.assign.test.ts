@@ -1,4 +1,4 @@
-// Contract PROPOSED to the backend (not confirmed yet): agents list and PATCH /claims/:id/agent.
+// Contract confirmed (backend Swagger): GET /claims/agents?active=true and PATCH /claims/:id/agent.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fetchWithAuth = vi.fn();
@@ -22,6 +22,13 @@ describe('listAgents', () => {
   });
 });
 
+describe('agents without a name (nullable in the Swagger)', () => {
+  it('are labelled with their email', async () => {
+    fetchWithAuth.mockResolvedValue(res(200, { data: [{ id: 'a1', name: null, email: 'agent@arts.test', active: true }] }));
+    expect((await claimsService.listAgents())[0].name).toBe('agent@arts.test');
+  });
+});
+
 describe('assignAgent', () => {
   const body = { agentId: 'a1', expectedAgentId: null };
 
@@ -35,9 +42,10 @@ describe('assignAgent', () => {
 
   it.each([
     [403, {}, 'forbidden'],
-    [404, {}, 'unknown'], // also what a not-yet-built route answers: never claim the claim is gone
+    [404, {}, 'unknown'], // claim not found
     [422, { code: 'AGENT_INACTIVE' }, 'inactive'],
-    [422, { code: 'AGENT_NOT_FOUND' }, 'inactive'],
+    [422, { code: 'AGENT_NOT_FOUND' }, 'notFound'],
+    [422, {}, 'unknown'],
     [409, { currentAgent: { id: 'a2', name: 'Laura Test' } }, 'conflict'],
     [500, { message: 'stack trace' }, 'unknown'],
   ])('%i %o -> %s', async (status, payload, code) => {

@@ -9,6 +9,7 @@ import { AssignError, claimsService, type Agent } from '@/lib/claims';
 const MESSAGES: Record<AssignError['code'], string> = {
   forbidden: "You don't have permission to assign agents.",
   inactive: 'This agent is no longer active. Choose another one.',
+  notFound: 'This agent no longer exists. Choose another one.',
   conflict: 'Another user already changed the agent. Showing the current one.',
   unknown: "We couldn't assign the agent. Please try again.",
 };
@@ -56,7 +57,7 @@ export function ClaimAssignee({ claimId, agent, onAssigned, reload }: Props) {
         if (err.currentAgent) onAssigned(err.currentAgent);
         await reload().catch(() => {});
       }
-      if (code === 'inactive') {
+      if (code === 'inactive' || code === 'notFound') {
         setSelected('');
         await load();
       }

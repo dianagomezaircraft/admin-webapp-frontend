@@ -16,14 +16,17 @@ export interface ClaimAttachment {
   uploadedAt: string;
 }
 
-// PROPOSED contract for agent assignment (C2-E7.2): not in the backend Swagger yet. Confirm with the backend.
+// Agent assignment (C2-E7.2): confirmed (backend Swagger).
 export interface Agent { id: string; name: string; email?: string; active?: boolean }
+
+// `name` is nullable in the Swagger (AuthorizedAgent).
+const named = (a: Agent): Agent => ({ ...a, name: a.name || a.email || 'Unnamed agent' });
 
 export interface ClaimEvent {
   id: string; status: string | null; title: string; note: string | null; internal: boolean; createdAt: string;
-  // NOT in the backend Swagger yet (ClaimEvent has no author). Shown when the backend adds it; ask backend for this shape.
+  // Filled from `createdByUser` (ARTS only), see normalizeEvent.
   actor?: { firstName?: string; lastName?: string; email?: string } | null;
-  assignedAgent?: Agent | null; // proposed: set on assignment events
+  assignedAgent?: Agent | null; // confirmed (backend Swagger): set on "Agent assigned" events
 }
 
 // Shape returned by the existing backend (GET /claims).
@@ -41,7 +44,7 @@ export interface Claim {
   attachments: { id: string; name: string; sizeLabel: string; mimeType: string; url: string; isPhoto: boolean }[];
   events: ClaimEvent[];
   airline: { id: string; name: string; code: string } | null;
-  assignedTo?: Agent | null; // the real API already sends it (null so far); its filled shape is PROPOSED
+  assignedTo?: Agent | null; // confirmed (backend Swagger): ARTS only
   createdAt: string;
   updatedAt: string;
 }
@@ -55,7 +58,7 @@ export class StatusConflictError extends Error {
 }
 
 export class AssignError extends Error {
-  constructor(public code: 'forbidden' | 'inactive' | 'conflict' | 'unknown', public currentAgent: Agent | null = null) {
+  constructor(public code: 'forbidden' | 'inactive' | 'notFound' | 'conflict' | 'unknown', public currentAgent: Agent | null = null) {
     super(`assign failed: ${code}`);
     this.name = 'AssignError';
   }
@@ -171,6 +174,7 @@ const normalize = (c: Claim): Claim => ({
   status: c.status ?? fromVisible((c as Claim & { visibleStatus?: Visible }).visibleStatus) ?? 'unknown',
   type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type,
   events: (c.events ?? []).map((event) => normalizeEvent(event as BackendEvent)),
+  assignedTo: c.assignedTo && named(c.assignedTo),
 });
 
 export const claimsService = {
@@ -216,19 +220,20 @@ export const claimsService = {
   },
 
   /**
-   * GET /claims/agents (ARTS only). Exists today: { success, data: [{ id, email, name, active }], count } (seen against the
-   * real server, not in the Swagger). `?active=true` is PROPOSED. Only `active: true` agents are offered; the server must filter too.
+   * GET /claims/agents?active=true (ARTS only): confirmed (backend Swagger). The envelope
+   * { success, data: [{ id, email, name, active }], count } is not in the Swagger (seen against the real server).
    */
   async listAgents(): Promise<Agent[]> {
     const response = await fetchWithAuth(`${API_URL}/claims/agents?active=true`);
     if (!response.ok) await fail(response, 'Failed to fetch agents');
     const { data } = await response.json();
-    return (data as Agent[]).filter((a) => a.active === true);
+    return (data as Agent[]).filter((a) => a.active === true).map(named);
   },
 
   /**
-   * PROPOSED: PATCH /claims/:id/agent { agentId, expectedAgentId } (ARTS only). The server must ignore a repeat of the
-   * same agent (no second history event), so a retry sends the same body. Returns the saved agent, or null if absent.
+   * PATCH /claims/:id/agent { agentId, expectedAgentId } (ARTS only): confirmed (backend Swagger). A repeat of the same
+   * agent creates no second history event, so a retry sends the same body. Returns the saved agent, or null if absent
+   * (the Swagger only says "Claim with assignedTo").
    */
   async assignAgent(id: string, body: { agentId: string; expectedAgentId: string | null }): Promise<Agent | null> {
     const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/agent`, {
@@ -236,10 +241,12 @@ export const claimsService = {
       body: JSON.stringify(body),
     });
     const json = await response.json().catch(() => null);
-    if (response.ok) return json?.data?.assignedTo ?? null;
-    if (response.status === 409) throw new AssignError('conflict', json?.currentAgent ?? null);
-    const code = ({ 403: 'forbidden', 422: 'inactive' } as const)[response.status as 403 | 422];
-    throw new AssignError(code ?? 'unknown');
+    if (response.ok) return json?.data?.assignedTo ? named(json.data.assignedTo) : null;
+    if (response.status === 403) throw new AssignError('forbidden');
+    if (response.status === 409) throw new AssignError('conflict', json?.currentAgent ? named(json.currentAgent) : null);
+    if (response.status === 422 && json?.code === 'AGENT_INACTIVE') throw new AssignError('inactive');
+    if (response.status === 422 && json?.code === 'AGENT_NOT_FOUND') throw new AssignError('notFound');
+    throw new AssignError('unknown');
   },
 
   /** PROPOSED: POST /claims/:id/messages. Reuse `idempotencyKey` on retry so the server never creates two messages. */

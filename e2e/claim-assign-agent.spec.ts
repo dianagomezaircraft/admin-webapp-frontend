@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { E2E_API_URL } from '../playwright.config';
 
-// The agent endpoints are a PROPOSED contract (not built yet): this mock simulates them. Agents are fictitious.
+// Agent endpoints as confirmed in the backend Swagger, mocked here. Agents are fictitious.
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const TOKEN = `${b64({ alg: 'none' })}.${b64({ sub: 'u1', exp: 4102444800 })}.sig`;
 const ID = '6f1c2a5e-0000-4000-8000-000000000001';
