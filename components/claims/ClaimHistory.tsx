@@ -58,9 +58,10 @@ export function ClaimHistory({ events, now }: { events: HistoryEvent[]; now?: Da
                         </div>
                         <time dateTime={e.createdAt} className="text-xs text-gray-500 whitespace-nowrap">{time(e.createdAt)}</time>
                       </div>
-                      {(who || e.note || e.internal) && (
+                      {(who || e.note || e.internal || e.assignedAgent) && (
                         <div className="mt-1 space-y-0.5 text-xs text-gray-500">
                           {(e.internal || !!e.note) && <Badge variant="yellow">Internal</Badge>}
+                          {e.assignedAgent && <p className="text-gray-700">Assigned to {e.assignedAgent.name}</p>}
                           {who && <p>By {who}</p>}
                           {e.note && <p className="text-gray-600 whitespace-pre-wrap break-words">{e.note}</p>}
                         </div>

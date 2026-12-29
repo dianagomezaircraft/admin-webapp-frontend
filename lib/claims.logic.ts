@@ -153,8 +153,9 @@ export const canChangeClaimStatus = canViewAllClaims;
  * Internal events are for ARTS only. The backend must already strip them for airline users;
  * this is a second guard so the UI never renders one even if the API sent it.
  */
-export const visibleEvents = <E extends { internal: boolean }>(events: E[], user: ClaimUser): E[] =>
-  canViewAllClaims(user) ? events : events.filter((e) => !e.internal);
+// Assignment events are hidden from airline users too (pending ARTS confirmation).
+export const visibleEvents = <E extends { internal: boolean; assignedAgent?: unknown }>(events: E[], user: ClaimUser): E[] =>
+  canViewAllClaims(user) ? events : events.filter((e) => !e.internal && !e.assignedAgent);
 
 /** Agreed with backend: `ClaimStatusUpdate.note` maxLength. */
 export const INTERNAL_NOTE_MAX = 2000;

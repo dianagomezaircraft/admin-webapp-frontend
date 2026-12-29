@@ -16,10 +16,14 @@ export interface ClaimAttachment {
   uploadedAt: string;
 }
 
+// PROPOSED contract for agent assignment (C2-E7.2): not in the backend Swagger yet. Confirm with the backend.
+export interface Agent { id: string; name: string; email?: string; active?: boolean }
+
 export interface ClaimEvent {
   id: string; status: string | null; title: string; note: string | null; internal: boolean; createdAt: string;
   // NOT in the backend Swagger yet (ClaimEvent has no author). Shown when the backend adds it; ask backend for this shape.
   actor?: { firstName?: string; lastName?: string; email?: string } | null;
+  assignedAgent?: Agent | null; // proposed: set on assignment events
 }
 
 // Shape returned by the existing backend (GET /claims).
@@ -37,6 +41,7 @@ export interface Claim {
   attachments: { id: string; name: string; sizeLabel: string; mimeType: string; url: string; isPhoto: boolean }[];
   events: ClaimEvent[];
   airline: { id: string; name: string; code: string } | null;
+  assignedTo?: Agent | null; // the real API already sends it (null so far); its filled shape is PROPOSED
   createdAt: string;
   updatedAt: string;
 }
@@ -46,6 +51,13 @@ export class StatusConflictError extends Error {
   constructor(message: string, public currentStatus: string | null) {
     super(message);
     this.name = 'StatusConflictError';
+  }
+}
+
+export class AssignError extends Error {
+  constructor(public code: 'forbidden' | 'inactive' | 'conflict' | 'unknown', public currentAgent: Agent | null = null) {
+    super(`assign failed: ${code}`);
+    this.name = 'AssignError';
   }
 }
 
@@ -128,6 +140,33 @@ export const claimsService = {
     if (!response.ok) await fail(response, 'Failed to update claim status');
     const json = await response.json().catch(() => null);
     return typeof json?.data?.status === 'string' ? json.data.status : null;
+  },
+
+  /**
+   * GET /claims/agents (ARTS only). Exists today: { success, data: [{ id, email, name, active }], count } (seen against the
+   * real server, not in the Swagger). `?active=true` is PROPOSED. Only `active: true` agents are offered; the server must filter too.
+   */
+  async listAgents(): Promise<Agent[]> {
+    const response = await fetchWithAuth(`${API_URL}/claims/agents?active=true`);
+    if (!response.ok) await fail(response, 'Failed to fetch agents');
+    const { data } = await response.json();
+    return (data as Agent[]).filter((a) => a.active === true);
+  },
+
+  /**
+   * PROPOSED: PATCH /claims/:id/agent { agentId, expectedAgentId } (ARTS only). The server must ignore a repeat of the
+   * same agent (no second history event), so a retry sends the same body. Returns the saved agent, or null if absent.
+   */
+  async assignAgent(id: string, body: { agentId: string; expectedAgentId: string | null }): Promise<Agent | null> {
+    const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/agent`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+    const json = await response.json().catch(() => null);
+    if (response.ok) return json?.data?.assignedTo ?? null;
+    if (response.status === 409) throw new AssignError('conflict', json?.currentAgent ?? null);
+    const code = ({ 403: 'forbidden', 422: 'inactive' } as const)[response.status as 403 | 422];
+    throw new AssignError(code ?? 'unknown');
   },
 
   /**

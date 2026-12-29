@@ -15,6 +15,7 @@ import { authService } from '@/lib/auth';
 import { allowedTransitions, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
 import { CLAIM_DETAIL_FIELDS, CLAIM_TYPES } from '@/lib/claims.config';
 import { ClaimAttachments } from '@/components/claims/ClaimAttachments';
+import { ClaimAssignee } from '@/components/claims/ClaimAssignee';
 
 const SHOWN_ELSEWHERE = ['time', 'date', 'airline', 'type'];
 
@@ -237,6 +238,17 @@ export default function ClaimDetailPage() {
               {allowedTransitions(claim.status).map((sid) => <option key={sid} value={sid}>{statusLabel(sid).label}</option>)}
             </select>
           </div>
+        )}
+        {canChangeClaimStatus(user) && (
+          <ClaimAssignee
+            claimId={claim.id}
+            agent={claim.assignedTo ?? null}
+            onAssigned={(assignedTo) => setClaim((c) => (c ? { ...c, assignedTo } : c))}
+            reload={async () => {
+              const fresh = await claimsService.getById(id);
+              if (fresh) setClaim(fresh);
+            }}
+          />
         )}
         {conflictNotice && (
           <div role="alert" className="mt-3 flex items-start space-x-2 bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded text-sm">
