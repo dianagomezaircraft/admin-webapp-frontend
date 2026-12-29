@@ -1,8 +1,8 @@
 // lib/claims.ts — REST service. Contract (assumed): docs/claims-api-contract.md
 import { fetchWithAuth } from './auth';
 import { supabase } from './supabase';
-import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, type ClaimType } from './claims.config';
-import { safeStorageFileName, type ListClaimsParams, type ListClaimsResponse, type StatusUpdateBody } from './claims.logic';
+import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, CLAIM_STATUSES, type ClaimType } from './claims.config';
+import { countByStatus, safeStorageFileName, type ClaimCountParams, type ListClaimsParams, type ListClaimsResponse, type StatusUpdateBody } from './claims.logic';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -100,6 +100,15 @@ export const claimsService = {
     if (!response.ok) await fail(response, 'Failed to fetch claims');
     const body = (await response.json()) as ListClaimsResponse<Claim>;
     return { ...body, data: body.data.map(normalize) };
+  },
+
+  /** Totals per status for the given filters. The API has no counts endpoint, so it reads the total of one tiny page per status. */
+  async countsByStatus(params: ClaimCountParams, signal?: AbortSignal): Promise<Record<string, number>> {
+    return countByStatus(await Promise.all(CLAIM_STATUSES.map(async ({ id: status }) => {
+      const { count } = await claimsService.list({ ...params, status, page: 1, pageSize: 1 }, signal);
+      if (typeof count !== 'number') throw new Error('Unexpected claims response');
+      return { status, count };
+    })));
   },
 
   /** GET /claims/:id. Server-scoped: a claim of another airline comes back as 403/404, which we treat as "not found". */

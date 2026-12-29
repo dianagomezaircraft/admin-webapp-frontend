@@ -265,6 +265,22 @@ export interface ListClaimsParams {
   dateTo?: string;
 }
 
+/** Filters the counters follow. Not `status`: the counters are the breakdown by status. */
+export type ClaimCountParams = Omit<ListClaimsParams, 'page' | 'pageSize' | 'status'>;
+
+/** List params -> counter params. */
+export function toCountParams(params: ListClaimsParams): ClaimCountParams {
+  const { type, q, airlineId, dateFrom, dateTo } = params;
+  return { type, q, airlineId, dateFrom, dateTo };
+}
+
+/** Claims per status, known statuses included even with 0. Each item counts as 1, or as `count` if it is already a total. */
+export function countByStatus(items: { status: string; count?: number }[]): Record<string, number> {
+  const counts: Record<string, number> = Object.fromEntries(CLAIM_STATUSES.map((s) => [s.id, 0]));
+  for (const { status, count = 1 } of items) counts[status] = (counts[status] ?? 0) + count;
+  return counts;
+}
+
 export interface ListClaimsResponse<T> {
   data: T[];
   count: number;

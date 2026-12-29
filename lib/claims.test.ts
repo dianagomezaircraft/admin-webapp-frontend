@@ -154,3 +154,24 @@ describe('claimsService.updateStatus swagger errors', () => {
     expect(err.currentStatus).toBe('inReview');
   });
 });
+
+describe('claimsService.countsByStatus', () => {
+  it('reads one total per status, with the same filters and a tiny page', async () => {
+    const totals: Record<string, number> = { open: 3, settled: 2 };
+    fetchWithAuth.mockImplementation(async (url: string) => {
+      const count = totals[new URL(url, 'http://x').searchParams.get('status')!] ?? 0;
+      return { ok: true, json: async () => ({ success: true, data: [], count }) };
+    });
+    expect(await claimsService.countsByStatus({ airlineId: 'al1', dateFrom: '2026-12-01' }))
+      .toEqual({ open: 3, inReview: 0, awaitingYou: 0, settled: 2, closed: 0 });
+    expect(fetchWithAuth).toHaveBeenCalledTimes(5);
+    for (const [url] of fetchWithAuth.mock.calls) expect(url).toMatch(/airlineId=al1&dateFrom=2026-12-01&status=\w+&page=1&pageSize=1$/);
+  });
+
+  it('fails as a whole instead of showing a wrong 0', async () => {
+    fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ success: true, data: [] }) });
+    await expect(claimsService.countsByStatus({})).rejects.toThrow('Unexpected claims response');
+    fetchWithAuth.mockResolvedValue({ ok: false, status: 500, json: async () => ({ error: 'Boom' }) });
+    await expect(claimsService.countsByStatus({})).rejects.toThrow('Boom');
+  });
+});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CLAIM_SCHEMAS, CLAIM_TYPES, type ClaimType } from './claims.config';
 import {
-  allowedStatusTransitions, allowedTransitions, buildClaimData, buildClaimNumber, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, canViewAllClaims,
+  allowedStatusTransitions, allowedTransitions, buildClaimData, buildClaimNumber, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, canViewAllClaims, countByStatus,
   formValuesDiffer, INTERNAL_NOTE_MAX, isValidClaimNumber, safeStorageFileName,
   validateAll, validateFile, validateStep, visibleEvents, visibleFields, type Values,
 } from './claims.logic';
@@ -226,4 +226,20 @@ describe('buildHistory', () => {
     ]);
     expect(h[0].from).toBeNull();
   });
+});
+
+describe('countByStatus', () => {
+  const NONE = { open: 0, inReview: 0, awaitingYou: 0, settled: 0, closed: 0 };
+
+  it('3 Open (Recibido) and 2 Settled (Resuelto)', () => {
+    const claims = ['open', 'settled', 'open', 'settled', 'open'].map((status) => ({ status }));
+    expect(countByStatus(claims)).toEqual({ ...NONE, open: 3, settled: 2 });
+  });
+
+  it('adds totals that are already counted', () => {
+    expect(countByStatus([{ status: 'open', count: 3 }, { status: 'settled', count: 2 }, { status: 'closed', count: 0 }]))
+      .toEqual({ ...NONE, open: 3, settled: 2 });
+  });
+
+  it('no claims: every status is 0', () => expect(countByStatus([])).toEqual(NONE));
 });

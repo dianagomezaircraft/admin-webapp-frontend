@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import { Plus, Search, Loader2 } from 'lucide-react';
+import { ClaimCounters } from '@/components/claims/ClaimCounters';
 import { claimsService, type Claim } from '@/lib/claims';
 import { airlinesService, type Airline } from '@/lib/airlines';
 import { authService } from '@/lib/auth';
@@ -19,6 +20,7 @@ import {
   parseClaimFilters,
   serializeClaimFilters,
   toApiParams,
+  toCountParams,
   type ClaimFilters,
   type ListClaimsResponse,
 } from '@/lib/claims.logic';
@@ -260,6 +262,9 @@ function ClaimsList() {
           </div>
         </CardContent>
       </Card>
+
+      {/* ARTS only: airline users neither see the counters nor request them. */}
+      {viewAll && !blocked && <ClaimCounters params={toCountParams(params)} load={claimsService.countsByStatus} />}
 
       {error ? (
         <Card className="border-red-200 bg-red-50">
