@@ -1,3 +1,5 @@
+import { buildMessagePayload, canSendClaimMessage } from './claims.logic';
+import { MESSAGE_MAX_LENGTH } from './claims.config';
 import { describe, expect, it } from 'vitest';
 import { CLAIM_SCHEMAS, CLAIM_TYPES, type ClaimType } from './claims.config';
 import {
@@ -225,5 +227,26 @@ describe('buildHistory', () => {
       { id: 'b', status: 'open', createdAt: '2026-12-02T00:00:00Z' },
     ]);
     expect(h[0].from).toBeNull();
+  });
+});
+
+describe('claim messages', () => {
+  it('trims the text', () => {
+    expect(buildMessagePayload('  Hello  ')).toEqual({ ok: true, body: 'Hello' });
+  });
+
+  it.each(['', '   \n\t '])('rejects empty text %j', (text) => {
+    expect(buildMessagePayload(text)).toEqual({ ok: false, error: 'Write a message first.' });
+  });
+
+  it('accepts exactly the maximum (after trimming) and rejects one more', () => {
+    expect(buildMessagePayload(` ${'a'.repeat(MESSAGE_MAX_LENGTH)} `).ok).toBe(true);
+    expect(buildMessagePayload('a'.repeat(MESSAGE_MAX_LENGTH + 1)).ok).toBe(false);
+  });
+
+  it('only users other than SUPER_ADMIN write messages', () => {
+    expect(canSendClaimMessage('ADMIN')).toBe(true);
+    expect(canSendClaimMessage('SUPER_ADMIN')).toBe(false);
+    expect(canSendClaimMessage(undefined)).toBe(false);
   });
 });

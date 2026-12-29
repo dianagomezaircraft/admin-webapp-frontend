@@ -12,10 +12,11 @@ import { Textarea } from '@/components/ui/Textarea';
 import { ClaimHistory } from '@/components/claims/ClaimHistory';
 import { claimsService, StatusConflictError, type Claim } from '@/lib/claims';
 import { authService } from '@/lib/auth';
-import { allowedTransitions, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
+import { allowedTransitions, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, canSendClaimMessage, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
 import { CLAIM_DETAIL_FIELDS, CLAIM_TYPES } from '@/lib/claims.config';
 import { ClaimAttachments } from '@/components/claims/ClaimAttachments';
 import { ClaimAssignee } from '@/components/claims/ClaimAssignee';
+import { ClaimMessageComposer } from '@/components/claims/ClaimMessageComposer';
 
 const SHOWN_ELSEWHERE = ['time', 'date', 'airline', 'type'];
 
@@ -281,6 +282,8 @@ export default function ClaimDetailPage() {
       </Card>
 
       <ClaimAttachments attachments={claim.attachments ?? []} getUrl={(attachmentId) => claimsService.getAttachmentUrl(claim.id, attachmentId)} />
+
+      {canSendClaimMessage(user?.role) && <ClaimMessageComposer key={claim.id} claimId={claim.id} />}
 
       <ClaimHistory events={events} />
 

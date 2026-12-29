@@ -62,3 +62,34 @@ Concurrent POSTs produce unique `claimNumber`s; same `Idempotency-Key` returns o
 `dateFrom` / `dateTo` (`YYYY-MM-DD`). The portal sends them from the `from` / `to` URL params.
 - Swagger documents `dateFrom` and `dateTo`. Assumed (the spec does not spell out the comparison): inclusive, applied to `lossDate`, claims without `lossDate` excluded, `dateFrom > dateTo` => 400.
 - Swagger `ClaimListResponse` documents `{ success, data, count, page, pageSize, totalPages }`; the portal is built on it. The endpoint description also says airline users get cursor pagination (`cursor`, `limit`), but no cursor response shape is documented, so it is not implemented. Ask backend to document it if airline users need paging.
+
+## Claim messages (PROPOSED) — C2-E3.1
+
+Checked against the Swagger on 2026-12-29.
+
+**Exists today:** `GET /claims/:id/messages` (and `messages` inside `GET /claims/:id`). `ClaimMessage`: `{ id, direction: "inbound" | "outbound", senderEmail, body, createdAt }`. The response envelope is not in the Swagger; seen against the real server on 2026-12-29: `{ success, data: ClaimMessage[], count }` (empty list, so the item fields are still unverified). The endpoint description says "Clients never write messages": this story changes that.
+
+Everything below is **PROPOSED** (not built).
+
+### `POST /claims/:id/messages`
+- Headers: `Idempotency-Key: <uuid>` (required). Body: `{ "body": string }` (max 2000, PENDING ARTS).
+- Same key + same user + same claim => the original message (200), never a second one.
+- 201/200: `{ success, data: { id, body, status: "sent" | "failed", createdAt } }`.
+- 403/404: no access to the claim. 400/422: empty or too long.
+- Email failure: the message stays saved as `failed`; 502 `{ data: { id, status: "failed" } }`.
+
+### `POST /claims/:id/messages/:messageId/retry`
+Re-sends the email of a `failed` message. Idempotent: retrying a `sent` message sends nothing and returns it. Same response and errors as above.
+
+### `GET /claims/:id/messages` (addition)
+Add `status` so a `failed` message stays visible after reload. The portal lists every message whose `direction` is not `inbound` and assumes the user's messages are `outbound`.
+
+### Backend responsibilities
+Store the message, check claim access, send the email (claim number in the subject, claim-bound reply address), pick the recipient (assigned agent, else the airline's recipient emails), server-side idempotency, mark `failed`.
+
+### Open questions
+1. Who may write: airline users only (assumed, PENDING ARTS) or also ARTS?
+2. Maximum length (2000 assumed, PENDING ARTS).
+3. Is a user's message `outbound`? Are other users' messages on the same claim listed too?
+4. Does "airline emails" mean `GET /claims/recipients`? What if the airline has none?
+5. Should a closed claim accept messages?

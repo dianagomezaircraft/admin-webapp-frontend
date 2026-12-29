@@ -61,6 +61,45 @@ export class AssignError extends Error {
   }
 }
 
+// GET /claims/:id/messages is in the backend Swagger (ClaimMessage). `status` is PROPOSED: not there yet.
+export interface ClaimMessage {
+  id: string;
+  body: string;
+  createdAt: string;
+  status?: 'sent' | 'failed';
+  direction?: 'inbound' | 'outbound';
+  senderEmail?: string;
+}
+
+/** `messageId` is set on `emailFailed`: the message was saved, only the email failed. */
+export class MessageError extends Error {
+  constructor(public code: 'forbidden' | 'validation' | 'emailFailed' | 'network' | 'unknown', public messageId: string | null = null) {
+    super(`message failed: ${code}`);
+    this.name = 'MessageError';
+  }
+}
+
+async function messageRequest(claimId: string, path: string, options?: RequestInit) {
+  let response: Response;
+  try {
+    response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(claimId)}/messages${path}`, options);
+  } catch {
+    throw new MessageError('network');
+  }
+  const json = await response.json().catch(() => null);
+  if (response.status === 403 || response.status === 404) throw new MessageError('forbidden');
+  if (response.status === 400 || response.status === 422) throw new MessageError('validation');
+  return { ok: response.ok, data: json?.data };
+}
+
+// PROPOSED: a failed email answers 502 (or 200 when the same key is replayed) with data { id, status: 'failed' }.
+async function saveMessage(claimId: string, path: string, options: RequestInit): Promise<ClaimMessage> {
+  const { ok, data } = await messageRequest(claimId, path, options);
+  if (data?.id && data.status === 'failed') throw new MessageError('emailFailed', data.id);
+  if (!ok || !data?.id) throw new MessageError('unknown');
+  return data;
+}
+
 async function fail(response: Response, fallback: string): Promise<never> {
   const error = await response.json().catch(() => ({}));
   // The backend sends `{ success: false, error }`; `message` is kept for other error shapes.
@@ -176,6 +215,23 @@ export const claimsService = {
     if (response.status === 409) throw new AssignError('conflict', json?.currentAgent ?? null);
     const code = ({ 403: 'forbidden', 422: 'inactive' } as const)[response.status as 403 | 422];
     throw new AssignError(code ?? 'unknown');
+  },
+
+  /** PROPOSED: POST /claims/:id/messages. Reuse `idempotencyKey` on retry so the server never creates two messages. */
+  sendMessage(claimId: string, body: string, idempotencyKey: string): Promise<ClaimMessage> {
+    return saveMessage(claimId, '', { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ body }) });
+  },
+
+  /** PROPOSED: POST /claims/:id/messages/:messageId/retry (re-sends the email of a `failed` message). */
+  retryMessage(claimId: string, messageId: string): Promise<ClaimMessage> {
+    return saveMessage(claimId, `/${encodeURIComponent(messageId)}/retry`, { method: 'POST' });
+  },
+
+  /** GET /claims/:id/messages (backend Swagger). Envelope `{ success, data: [], count }` as seen on the real server. */
+  async listMessages(claimId: string): Promise<ClaimMessage[]> {
+    const { ok, data } = await messageRequest(claimId, '');
+    if (!ok || !Array.isArray(data)) throw new MessageError('unknown');
+    return data;
   },
 
   /**

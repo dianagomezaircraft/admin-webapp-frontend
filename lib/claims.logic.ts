@@ -9,6 +9,7 @@ import {
   CLAIM_SCHEMAS,
   CLAIM_TYPE_ABBR,
   CLAIM_TYPES,
+  MESSAGE_MAX_LENGTH,
   type ClaimType,
   type FieldDef,
 } from './claims.config';
@@ -362,3 +363,13 @@ export function claimFormRows(
     .map((f) => ({ label: f.label, value: displayValue(form[f.key]) }))
     .filter((r): r is { label: string; value: string | boolean } => r.value !== null);
 }
+
+export function buildMessagePayload(text: string): { ok: true; body: string } | { ok: false; error: string } {
+  const body = text.trim();
+  if (!body) return { ok: false, error: 'Write a message first.' };
+  if (body.length > MESSAGE_MAX_LENGTH) return { ok: false, error: `Message must be ${MESSAGE_MAX_LENGTH} characters or fewer` };
+  return { ok: true, body };
+}
+
+/** PENDING ARTS: assumed that airline users write and ARTS (view-all roles) does not. */
+export const canSendClaimMessage = (role: string | undefined) => !!role && !CLAIMS_VIEW_ALL_ROLES.includes(role);
