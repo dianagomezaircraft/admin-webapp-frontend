@@ -158,7 +158,7 @@ describe('claimsService.updateStatus swagger errors', () => {
 // Claim messages (C2-E3.1). POST and retry are PROPOSED (not in the backend Swagger); GET exists.
 describe('claim messages', () => {
   const res = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
-  const sent = { id: 'm1', body: 'Hello', status: 'sent', createdAt: '2026-12-29T10:00:00Z' };
+  const sent = { id: 'm1', body: 'Hello', status: 'sent', attempts: 1, maxAttempts: 3, createdAt: '2026-12-29T10:00:00Z' };
   const failure = (p: Promise<unknown>) => p.then(() => { throw new Error('should have failed'); }, (e) => e);
 
   it('POSTs the body with the Idempotency-Key header', async () => {
@@ -202,6 +202,29 @@ describe('claim messages', () => {
     const [url, opts] = fetchWithAuth.mock.calls[0];
     expect(url).toMatch(/\/claims\/uuid-1\/messages\/m1\/retry$/);
     expect(opts.method).toBe('POST');
+  });
+
+  it('fills attempts and maxAttempts when missing and keeps the server canRetry', async () => {
+    fetchWithAuth.mockResolvedValue(res(200, { data: [
+      { id: 'm1', body: 'a', status: 'failed', createdAt: 'x' },
+      { id: 'm2', body: 'b', status: 'failed', createdAt: 'x', attempts: 2, maxAttempts: 5, canRetry: false, failureReason: 'Mailbox full' },
+    ] }));
+    const [bare, full] = await claimsService.listMessages('uuid-1');
+    expect([bare.attempts, bare.maxAttempts, bare.canRetry]).toEqual([1, 3, undefined]);
+    expect([full.attempts, full.maxAttempts, full.canRetry, full.failureReason]).toEqual([2, 5, false, 'Mailbox full']);
+  });
+
+  it('retry 409 -> notRetryable with the current message', async () => {
+    fetchWithAuth.mockResolvedValue(res(409, { error: 'Already delivered', data: { ...sent, status: 'delivered' } }));
+    const err = await failure(claimsService.retryMessage('uuid-1', 'm1'));
+    expect(err).toBeInstanceOf(MessageError);
+    expect(err.code).toBe('notRetryable');
+    expect(err.current).toEqual({ ...sent, status: 'delivered' });
+  });
+
+  it.each([403, 404])('retry %i -> forbidden', async (status) => {
+    fetchWithAuth.mockResolvedValue(res(status, {}));
+    expect((await failure(claimsService.retryMessage('uuid-1', 'm1'))).code).toBe('forbidden');
   });
 
   it('lists the messages of the claim', async () => {

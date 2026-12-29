@@ -1,8 +1,8 @@
 // lib/claims.ts — REST service. Contract (assumed): docs/claims-api-contract.md
 import { fetchWithAuth } from './auth';
 import { supabase } from './supabase';
-import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, type ClaimType } from './claims.config';
-import { safeStorageFileName, type ListClaimsParams, type ListClaimsResponse, type StatusUpdateBody } from './claims.logic';
+import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, MESSAGE_MAX_ATTEMPTS, type ClaimType } from './claims.config';
+import { safeStorageFileName, type ListClaimsParams, type ListClaimsResponse, type MessageStatus, type StatusUpdateBody } from './claims.logic';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -61,23 +61,44 @@ export class AssignError extends Error {
   }
 }
 
-// GET /claims/:id/messages is in the backend Swagger (ClaimMessage). `status` is PROPOSED: not there yet.
+// GET /claims/:id/messages is in the backend Swagger (ClaimMessage). The delivery fields are PROPOSED: not there yet.
 export interface ClaimMessage {
   id: string;
   body: string;
   createdAt: string;
-  status?: 'sent' | 'failed';
+  status?: MessageStatus | (string & {}); // an unknown status is shown, never retried
+  attempts?: number;
+  maxAttempts?: number;
+  canRetry?: boolean; // the server decides; absent => canRetryMessage()
+  failureReason?: string;
+  updatedAt?: string;
   direction?: 'inbound' | 'outbound';
   senderEmail?: string;
 }
 
-/** `messageId` is set on `emailFailed`: the message was saved, only the email failed. */
+/**
+ * `messageId` is set on `emailFailed`: the message was saved, only the email failed.
+ * `current` is set on `notRetryable` when the server sends the message as it is now.
+ */
 export class MessageError extends Error {
-  constructor(public code: 'forbidden' | 'validation' | 'emailFailed' | 'network' | 'unknown', public messageId: string | null = null) {
+  constructor(
+    public code: 'forbidden' | 'validation' | 'emailFailed' | 'notRetryable' | 'network' | 'unknown',
+    public messageId: string | null = null,
+    public current: ClaimMessage | null = null,
+  ) {
     super(`message failed: ${code}`);
     this.name = 'MessageError';
   }
 }
+
+// canRetry/failureReason are always set (maybe undefined) so a merge never keeps a stale value.
+const normalizeMessage = (m: ClaimMessage): ClaimMessage => ({
+  ...m,
+  attempts: m.attempts ?? 1,
+  maxAttempts: m.maxAttempts ?? MESSAGE_MAX_ATTEMPTS,
+  canRetry: typeof m.canRetry === 'boolean' ? m.canRetry : undefined,
+  failureReason: m.failureReason || undefined,
+});
 
 async function messageRequest(claimId: string, path: string, options?: RequestInit) {
   let response: Response;
@@ -89,6 +110,10 @@ async function messageRequest(claimId: string, path: string, options?: RequestIn
   const json = await response.json().catch(() => null);
   if (response.status === 403 || response.status === 404) throw new MessageError('forbidden');
   if (response.status === 400 || response.status === 422) throw new MessageError('validation');
+  if (response.status === 409) {
+    const current = json?.data?.id ? normalizeMessage(json.data) : null;
+    throw new MessageError('notRetryable', current?.id ?? null, current);
+  }
   return { ok: response.ok, data: json?.data };
 }
 
@@ -97,7 +122,7 @@ async function saveMessage(claimId: string, path: string, options: RequestInit):
   const { ok, data } = await messageRequest(claimId, path, options);
   if (data?.id && data.status === 'failed') throw new MessageError('emailFailed', data.id);
   if (!ok || !data?.id) throw new MessageError('unknown');
-  return data;
+  return normalizeMessage(data);
 }
 
 async function fail(response: Response, fallback: string): Promise<never> {
@@ -222,7 +247,7 @@ export const claimsService = {
     return saveMessage(claimId, '', { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ body }) });
   },
 
-  /** PROPOSED: POST /claims/:id/messages/:messageId/retry (re-sends the email of a `failed` message). */
+  /** PROPOSED: POST /claims/:id/messages/:messageId/retry (failed messages only; 409 => `notRetryable`). */
   retryMessage(claimId: string, messageId: string): Promise<ClaimMessage> {
     return saveMessage(claimId, `/${encodeURIComponent(messageId)}/retry`, { method: 'POST' });
   },
@@ -231,7 +256,7 @@ export const claimsService = {
   async listMessages(claimId: string): Promise<ClaimMessage[]> {
     const { ok, data } = await messageRequest(claimId, '');
     if (!ok || !Array.isArray(data)) throw new MessageError('unknown');
-    return data;
+    return data.map(normalizeMessage);
   },
 
   /**

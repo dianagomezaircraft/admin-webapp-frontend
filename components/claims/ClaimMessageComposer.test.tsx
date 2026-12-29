@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const sendMessage = vi.fn();
 const retryMessage = vi.fn();
@@ -31,7 +31,10 @@ beforeEach(() => {
   retryMessage.mockReset();
   listMessages.mockReset().mockResolvedValue([]);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe('ClaimMessageComposer', () => {
   it('rejects blank text without calling the server', () => {
@@ -129,5 +132,90 @@ describe('ClaimMessageComposer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry this message' }));
     await waitFor(() => expect(screen.getByRole('listitem').textContent).toContain('Sent'));
     expect(retryMessage).toHaveBeenCalledWith('uuid-1', 'm1');
+  });
+});
+
+describe('message delivery status (C2-E3.2)', () => {
+  const failed = (over = {}) => msg({ status: 'failed', attempts: 1, maxAttempts: 3, ...over });
+  const row = () => screen.getByRole('listitem').textContent;
+  const retryButton = () => screen.queryByRole('button', { name: 'Retry this message' });
+  const tick = (ms = 10_000) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const openWithTimers = async () => {
+    vi.useFakeTimers();
+    const view = open();
+    await tick(0);
+    return view;
+  };
+
+  it('Retry is disabled while in flight and the message goes to Sending', async () => {
+    let resolve!: (v: unknown) => void;
+    listMessages.mockResolvedValue([failed({ failureReason: 'Mailbox full' })]);
+    retryMessage.mockReturnValue(new Promise((r) => { resolve = r; }));
+    open();
+    await screen.findByRole('listitem');
+    expect(row()).toContain('Mailbox full');
+    const button = retryButton() as HTMLButtonElement;
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button.disabled).toBe(true);
+    expect(retryMessage).toHaveBeenCalledTimes(1);
+    await act(async () => resolve(msg({ status: 'sending', attempts: 2 })));
+    expect(row()).toContain('Sending');
+    expect(retryButton()).toBeNull();
+    expect(screen.queryByText('Message sent to ARTS')).toBeNull();
+  });
+
+  it.each([
+    ['at the maximum', failed({ attempts: 3 }), true],
+    ['refused by the server below the maximum', failed({ canRetry: false }), false],
+    ['delivered, whatever canRetry says', msg({ status: 'delivered', canRetry: true }), false],
+    ['in an unknown status', msg({ status: 'queued' }), false],
+  ])('no Retry button when %s', async (_name, message, maxText) => {
+    listMessages.mockResolvedValue([message]);
+    open();
+    await screen.findByRole('listitem');
+    expect(retryButton()).toBeNull();
+    expect(!!screen.queryByText('Maximum retries reached. Please contact ARTS.')).toBe(maxText);
+  });
+
+  it('a 409 updates the message and explains it without an error', async () => {
+    listMessages.mockResolvedValue([failed()]);
+    retryMessage.mockRejectedValue(new MessageError('notRetryable', 'm1', msg({ status: 'delivered' })));
+    open();
+    await screen.findByRole('listitem');
+    fireEvent.click(retryButton()!);
+    await screen.findByText('This message was already delivered.');
+    expect(row()).toContain('Delivered');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('refreshes every 10 s while pending and stops at delivered', async () => {
+    listMessages.mockResolvedValueOnce([msg()]).mockResolvedValue([msg({ status: 'delivered' })]);
+    await openWithTimers();
+    expect(row()).toContain('Sent');
+    await tick(9_999);
+    expect(listMessages).toHaveBeenCalledTimes(1);
+    await tick(1);
+    expect(row()).toContain('Delivered');
+    await tick(60_000);
+    expect(listMessages).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('clears the refresh timer on unmount', async () => {
+    listMessages.mockResolvedValue([msg()]);
+    const view = await openWithTimers();
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a slow refresh does not undo a newer status', async () => {
+    listMessages.mockResolvedValueOnce([failed({ updatedAt: '2026-12-29T10:00:00Z' }), msg({ id: 'm2' })]);
+    listMessages.mockResolvedValue([failed({ updatedAt: '2026-12-29T10:00:00Z' }), msg({ id: 'm2', status: 'delivered' })]);
+    retryMessage.mockResolvedValue(msg({ status: 'sending', attempts: 2, updatedAt: '2026-12-29T10:05:00Z' }));
+    await openWithTimers();
+    await act(async () => { fireEvent.click(retryButton()!); });
+    await tick();
+    expect(screen.getAllByRole('listitem')[0].textContent).toContain('Sending');
   });
 });

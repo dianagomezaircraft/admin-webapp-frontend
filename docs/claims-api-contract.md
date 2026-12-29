@@ -63,7 +63,7 @@ Concurrent POSTs produce unique `claimNumber`s; same `Idempotency-Key` returns o
 - Swagger documents `dateFrom` and `dateTo`. Assumed (the spec does not spell out the comparison): inclusive, applied to `lossDate`, claims without `lossDate` excluded, `dateFrom > dateTo` => 400.
 - Swagger `ClaimListResponse` documents `{ success, data, count, page, pageSize, totalPages }`; the portal is built on it. The endpoint description also says airline users get cursor pagination (`cursor`, `limit`), but no cursor response shape is documented, so it is not implemented. Ask backend to document it if airline users need paging.
 
-## Claim messages (PROPOSED) — C2-E3.1
+## Claim messages (PROPOSED) — C2-E3.1 / C2-E3.2
 
 Checked against the Swagger on 2026-12-29.
 
@@ -74,18 +74,38 @@ Everything below is **PROPOSED** (not built).
 ### `POST /claims/:id/messages`
 - Headers: `Idempotency-Key: <uuid>` (required). Body: `{ "body": string }` (max 2000, PENDING ARTS).
 - Same key + same user + same claim => the original message (200), never a second one.
-- 201/200: `{ success, data: { id, body, status: "sent" | "failed", createdAt } }`.
+- 201/200: `{ success, data: Message }` (see *Delivery status*).
 - 403/404: no access to the claim. 400/422: empty or too long.
 - Email failure: the message stays saved as `failed`; 502 `{ data: { id, status: "failed" } }`.
 
+### Delivery status (C2-E3.2)
+| `status` | Meaning | Badge |
+|---|---|---|
+| `sending` | Saved, being sent | Sending (gray) |
+| `sent` | Accepted by the mail server, delivery not confirmed yet | Sent (blue) |
+| `delivered` | The delivery webhook confirmed it (final) | Delivered (green) |
+| `failed` | Bounce or send failure | Failed (red) |
+
+`Message`: `{ id, body, status, attempts, maxAttempts, canRetry, failureReason?, createdAt, updatedAt }` (plus the existing `direction`, `senderEmail`).
+
+- `canRetry` is decided by the server. If absent, the portal uses `status == "failed" && attempts < maxAttempts`. A `delivered` message never offers Retry.
+- Missing `attempts` = 1, missing `maxAttempts` = 3 (PENDING ARTS). An unknown `status` is shown with a readable name, no Retry. No `status` = no badge.
+- `failureReason` is shown to the user as is: it must be a user-safe sentence, not raw SMTP output.
+- `updatedAt` (ISO 8601, UTC) must change with every status change: the portal uses it to discard out-of-order answers.
+- While any message is `sending` or `sent`, the portal re-reads `GET /claims/:id/messages` every 10 s.
+
 ### `POST /claims/:id/messages/:messageId/retry`
-Re-sends the email of a `failed` message. Idempotent: retrying a `sent` message sends nothing and returns it. Same response and errors as above.
+Only for `failed` messages with `attempts < maxAttempts`.
+- 200: `{ success, data: Message }` with `status: "sending"` and `attempts + 1`.
+- 409: not retryable (delivered, already sending, or maximum reached): `{ success: false, error, data: Message }` with the current message.
+- 403/404: no access.
+- A repeated request (double click, network retry) must not count two attempts: once the first one moves the message out of `failed`, the second gets 409.
 
 ### `GET /claims/:id/messages` (addition)
-Add `status` so a `failed` message stays visible after reload. The portal lists every message whose `direction` is not `inbound` and assumes the user's messages are `outbound`.
+Return the `Message` fields above so status survives a reload. The portal lists every message whose `direction` is not `inbound` and assumes the user's messages are `outbound`.
 
 ### Backend responsibilities
-Store the message, check claim access, send the email (claim number in the subject, claim-bound reply address), pick the recipient (assigned agent, else the airline's recipient emails), server-side idempotency, mark `failed`.
+Store the message, check claim access, send the email (claim number in the subject, claim-bound reply address), pick the recipient (assigned agent, else the airline's recipient emails), server-side idempotency, mark `failed`, receive the delivery/bounce webhook (C1-E3.2.5) and map it to `delivered`/`failed`, count attempts, enforce the maximum and never re-send a delivered message.
 
 ### Open questions
 1. Who may write: airline users only (assumed, PENDING ARTS) or also ARTS?
@@ -93,3 +113,6 @@ Store the message, check claim access, send the email (claim number in the subje
 3. Is a user's message `outbound`? Are other users' messages on the same claim listed too?
 4. Does "airline emails" mean `GET /claims/recipients`? What if the airline has none?
 5. Should a closed claim accept messages?
+6. Maximum delivery attempts (3 assumed, PENDING ARTS), and does the first send count as attempt 1 (assumed yes)?
+7. The Swagger only has the inbound webhook (`/api/webhooks/inbound-email`, `email.received`). Where are the delivery/bounce events (C1-E3.2.5) received?
+8. Can a message stay in `sent` forever (no webhook)? Should the server expire it to `failed`?

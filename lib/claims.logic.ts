@@ -9,7 +9,7 @@ import {
   CLAIM_SCHEMAS,
   CLAIM_TYPE_ABBR,
   CLAIM_TYPES,
-  MESSAGE_MAX_LENGTH,
+  MESSAGE_MAX_ATTEMPTS, MESSAGE_MAX_LENGTH,
   type ClaimType,
   type FieldDef,
 } from './claims.config';
@@ -373,3 +373,23 @@ export function buildMessagePayload(text: string): { ok: true; body: string } | 
 
 /** PENDING ARTS: assumed that airline users write and ARTS (view-all roles) does not. */
 export const canSendClaimMessage = (role: string | undefined) => !!role && !CLAIMS_VIEW_ALL_ROLES.includes(role);
+
+// PROPOSED (C2-E3.2): delivery statuses of an outbound message; the backend does not send them yet.
+export const MESSAGE_STATUSES = ['sending', 'sent', 'delivered', 'failed'] as const;
+export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
+
+const MESSAGE_STATUS_INFO: Record<MessageStatus, { label: string; variant: 'gray' | 'blue' | 'green' | 'red' }> = {
+  sending: { label: 'Sending', variant: 'gray' },
+  sent: { label: 'Sent', variant: 'blue' },
+  delivered: { label: 'Delivered', variant: 'green' },
+  failed: { label: 'Failed', variant: 'red' },
+};
+export const messageStatusInfo = (status: string) =>
+  MESSAGE_STATUS_INFO[status as MessageStatus] ?? { label: humanizeKey(status), variant: 'gray' as const };
+
+/** Mirror of the server rule, used only when it sends no `canRetry`. The server decides. */
+export const canRetryMessage = ({ status, attempts = 1, maxAttempts = MESSAGE_MAX_ATTEMPTS }: { status?: string; attempts?: number; maxAttempts?: number }) =>
+  status === 'failed' && attempts < maxAttempts;
+
+export const hasPendingMessages = (messages: { status?: string }[]) =>
+  messages.some((m) => m.status === 'sending' || m.status === 'sent');

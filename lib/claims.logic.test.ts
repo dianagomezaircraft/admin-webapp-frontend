@@ -250,3 +250,41 @@ describe('claim messages', () => {
     expect(canSendClaimMessage(undefined)).toBe(false);
   });
 });
+
+describe('message delivery status (C2-E3.2)', () => {
+  it.each([
+    ['failed', 1, true],
+    ['failed', 3, false],
+    ['delivered', 1, false],
+    ['sending', 1, false],
+    ['sent', 1, false],
+    ['queued', 1, false],
+    [undefined, 1, false],
+  ])('%s with %i attempts of 3 -> canRetry %s', (status, attempts, expected) => {
+    expect(canRetryMessage({ status, attempts, maxAttempts: 3 })).toBe(expected);
+  });
+
+  it('assumes one attempt and the configured maximum when the server sends neither', () => {
+    expect(canRetryMessage({ status: 'failed' })).toBe(true);
+    expect(canRetryMessage({ status: 'failed', attempts: MESSAGE_MAX_ATTEMPTS })).toBe(false);
+  });
+
+  it('labels every status and keeps an unknown one readable', () => {
+    expect(MESSAGE_STATUSES.map((s) => messageStatusInfo(s))).toEqual([
+      { label: 'Sending', variant: 'gray' },
+      { label: 'Sent', variant: 'blue' },
+      { label: 'Delivered', variant: 'green' },
+      { label: 'Failed', variant: 'red' },
+    ]);
+    expect(messageStatusInfo('spam_complaint')).toEqual({ label: humanizeKey('spam_complaint'), variant: 'gray' });
+  });
+
+  it('is pending only while something is sending or sent', () => {
+    expect(hasPendingMessages([{ status: 'delivered' }, { status: 'sent' }])).toBe(true);
+    expect(hasPendingMessages([{ status: 'sending' }])).toBe(true);
+    expect(hasPendingMessages([{ status: 'delivered' }, { status: 'failed' }, {}])).toBe(false);
+  });
+});
+
+import { canRetryMessage, hasPendingMessages, humanizeKey, MESSAGE_STATUSES, messageStatusInfo } from './claims.logic';
+import { MESSAGE_MAX_ATTEMPTS } from './claims.config';

@@ -12,7 +12,7 @@ vi.mock('@/lib/auth', () => ({ authService: { getUser: () => session }, fetchWit
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 vi.mock('@/lib/claims', async () => {
   const actual = await vi.importActual<typeof import('@/lib/claims')>('@/lib/claims');
-  return { ...actual, claimsService: { getById, updateStatus, listAgents, assignAgent: vi.fn(), getAttachmentUrl: vi.fn() } };
+  return { ...actual, claimsService: { getById, updateStatus, listAgents, assignAgent: vi.fn(), getAttachmentUrl: vi.fn(), listMessages: () => Promise.resolve([]) } };
 });
 
 const { StatusConflictError } = await import('@/lib/claims');
