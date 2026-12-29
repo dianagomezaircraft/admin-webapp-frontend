@@ -35,11 +35,11 @@ Server must:
 Used by the detail page and by the post-change refresh. Same scoping as the list; 403 (access denied) and 404 are shown as "Claim not found".
 
 ### `PATCH /claims/:id/status` — confirmed (backend Swagger, `/api-docs`)
-Body: `{ "status": "<ClaimStatus>", "expectedStatus": "<ClaimStatus>", "note"?: string | null }`. `expectedStatus` is the status last read. A note typed in the modal is sent as an internal ARTS note; with no note the body sends `note: null`.
+Body: `{ "status": "<ClaimStatus>", "expectedStatus": "<ClaimStatus>", "note": string | null }`. `expectedStatus` is the status last read.
 - ARTS only (`SUPER_ADMIN`); 403 otherwise. Creates a timeline event. Returns `{ success, data: Claim }`.
 - Allowed moves: `open → inReview`; `inReview → awaitingYou | settled | closed`; `awaitingYou → inReview | settled | closed`; `settled → closed`; `closed` has none.
-- A stale `expectedStatus` returns 409 with `currentStatus`. Internal notes are not returned to airline clients.
-- Errors: non-2xx with `{ message }` or `{ error }`.
+- `note` is optional (max 2000 chars; with no note the body sends `note: null`) and always an **internal note**, saved with the status in the same request. Airline users must not receive it in `GET /claims` or `GET /claims/:id` (not only hidden in the UI); the real backend returns it to ARTS as `events[].internalNote.body`. The new `status` stays visible to airline users.
+- A stale `expectedStatus` returns 409 with `currentStatus`. Other errors: non-2xx with `{ error }` (or `{ message }`).
 
 ### `GET /claims/:id/messages` — path and fields from the backend Swagger; the response wrapper is assumed
 Returns `{ success, data: ClaimMessage[] }` with `{ id, direction: "inbound" | "outbound", senderEmail, body, createdAt }`. No paging. Shown to ARTS only in the portal.

@@ -96,3 +96,4 @@ describe('hasClaimFilters', () => {
     expect(hasClaimFilters({ page: 1 }, true)).toBe(true);
   });
 });
+

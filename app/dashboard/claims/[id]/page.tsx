@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { notFound, useParams } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, ArrowLeft, Loader2, Lock, X } from 'lucide-react';
@@ -53,15 +53,20 @@ function StatusConfirmModal({ number, from, to, note, onNoteChange, saving, erro
                 id="internal-note"
                 className="bg-white"
                 value={note}
-                maxLength={INTERNAL_NOTE_MAX}
                 disabled={saving}
                 placeholder="Only visible to ARTS"
+                aria-describedby="internal-note-help"
                 onChange={(e) => onNoteChange(e.target.value)}
               />
-              <p className="mt-1 text-xs text-yellow-800">
-                Never shown to the client: not in the app and not in their claim queries.
-                {note.trim() && ' This status change will only appear in the ARTS history.'}
-              </p>
+              <div className="mt-1 flex justify-between gap-3 text-xs text-yellow-800">
+                <p id="internal-note-help">
+                  <strong>Only visible to ARTS.</strong> The client sees the new status, never this note (not in the app, not in the API).
+                </p>
+                {/* No maxLength on purpose: the browser would cut a long paste silently. Over the limit is flagged and blocked on confirm. */}
+                <span className={`shrink-0 tabular-nums ${note.length > INTERNAL_NOTE_MAX ? 'text-red-700 font-semibold' : ''}`}>
+                  {note.length} / {INTERNAL_NOTE_MAX}
+                </span>
+              </div>
             </div>
             {error && (
               <div role="alert" className="flex items-start space-x-2 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded text-sm">
@@ -91,6 +96,7 @@ export default function ClaimDetailPage() {
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false); // blocks a second click before React re-renders the disabled button
   const [statusError, setStatusError] = useState<string | null>(null);
   const [refreshWarning, setRefreshWarning] = useState(false);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
@@ -102,13 +108,14 @@ export default function ClaimDetailPage() {
   }, []);
 
   const confirmStatus = async () => {
-    if (saving || !pendingStatus || !claim) return; // no double submit
+    if (inFlight.current || !pendingStatus || !claim) return; // no double submit
     // A typed note is always sent as internal (ARTS only); without one the change is a normal event.
     const update = buildStatusUpdate(claim.status, pendingStatus, note);
     if (!update.ok) {
       setStatusError(update.error);
       return;
     }
+    inFlight.current = true;
     setSaving(true);
     setStatusError(null);
     setConflictNotice(null);
@@ -134,6 +141,7 @@ export default function ClaimDetailPage() {
       } else {
         setStatusError("We couldn't update the status. Please try again.");
       }
+      inFlight.current = false;
       setSaving(false);
       return;
     }
@@ -144,6 +152,7 @@ export default function ClaimDetailPage() {
     } catch {
       setRefreshWarning(true);
     }
+    inFlight.current = false;
     setSaving(false);
     closeModal();
   };

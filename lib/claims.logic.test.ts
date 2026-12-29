@@ -197,11 +197,16 @@ describe('internal status notes', () => {
   });
 
   it('rejects empty, unchanged, not-allowed status and an over-long note', () => {
+    expect(INTERNAL_NOTE_MAX).toBe(2000); // backend maxLength
     expect(buildStatusUpdate('open', '', 'x')).toEqual({ ok: false, error: 'Select a status' });
     expect(buildStatusUpdate('open', 'open', 'x').ok).toBe(false);
     expect(buildStatusUpdate('open', 'closed', 'x')).toEqual({ ok: false, error: 'This status change is not allowed' });
     expect(buildStatusUpdate('inReview', 'closed', 'x'.repeat(INTERNAL_NOTE_MAX + 1)).ok).toBe(false);
     expect(buildStatusUpdate('inReview', 'closed', 'x'.repeat(INTERNAL_NOTE_MAX)).ok).toBe(true);
+  });
+
+  it('rejects a transition the backend does not allow', () => {
+    expect(buildStatusUpdate('open', 'closed', '')).toEqual({ ok: false, error: 'This status change is not allowed' });
   });
 });
 

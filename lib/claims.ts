@@ -2,7 +2,7 @@
 import { fetchWithAuth } from './auth';
 import { supabase } from './supabase';
 import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, type ClaimType } from './claims.config';
-import { safeStorageFileName, type ListClaimsParams, type ListClaimsResponse } from './claims.logic';
+import { safeStorageFileName, type ListClaimsParams, type ListClaimsResponse, type StatusUpdateBody } from './claims.logic';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -62,8 +62,8 @@ export class StatusConflictError extends Error {
 
 async function fail(response: Response, fallback: string): Promise<never> {
   const error = await response.json().catch(() => ({}));
-  const message = typeof error.message === 'string' ? error.message : typeof error.error === 'string' ? error.error : '';
-  throw new Error(message || fallback);
+  // The backend sends `{ success: false, error }`; `message` is kept for other error shapes.
+  throw new Error((typeof error.error === 'string' && error.error) || error.message || fallback);
 }
 
 function conflictStatus(body: { currentStatus?: unknown; data?: { currentStatus?: unknown; status?: unknown } } | null): string | null {
@@ -73,7 +73,31 @@ function conflictStatus(body: { currentStatus?: unknown; data?: { currentStatus?
 }
 
 // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
-const normalize = (c: Claim): Claim => ({ ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type });
+/**
+ * History reads `status`, `note`, `internal` and `actor`. The backend may send those as
+ * `toStatus`, `internalNote.body` and `createdByUser`. An existing `note` wins over the internal note.
+ */
+type BackendEvent = ClaimEvent & {
+  toStatus?: string | null;
+  internalNote?: { body?: unknown } | null;
+  createdByUser?: { firstName?: string; lastName?: string; email?: string } | null;
+};
+const normalizeEvent = (e: BackendEvent): ClaimEvent => {
+  const { internalNote, ...event } = e;
+  const body = typeof internalNote?.body === 'string' && internalNote.body ? internalNote.body : null;
+  return {
+    ...event,
+    status: event.status ?? e.toStatus ?? null,
+    note: event.note ?? body,
+    internal: Boolean(event.internal) || body !== null,
+    actor: event.actor ?? e.createdByUser ?? null,
+  };
+};
+const normalize = (c: Claim): Claim => ({
+  ...c,
+  type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type,
+  events: (c.events ?? []).map((event) => normalizeEvent(event as BackendEvent)),
+});
 
 /** Oldest first; same instant -> by id, so the order never jumps between refreshes. */
 const sortMessages = (messages: ClaimMessage[]) =>
@@ -122,7 +146,7 @@ export const claimsService = {
    * `expectedStatus` must be the status we last read: otherwise the backend answers 409 with the real `currentStatus`
    * (thrown here as StatusConflictError). The note is always internal. Returns the saved status, or null if the response has none.
    */
-  async updateStatus(id: string, body: { status: string; expectedStatus: string; note: string | null }): Promise<string | null> {
+  async updateStatus(id: string, body: StatusUpdateBody): Promise<string | null> {
     const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       body: JSON.stringify(body),

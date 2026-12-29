@@ -59,3 +59,21 @@ describe('ClaimHistory', () => {
     expect(out.indexOf('Internal note')).toBeLessThan(out.indexOf('Current status')); // note is newer, tag is on 'Open'
   });
 });
+
+describe('ClaimHistory: notes with HTML or scripts', () => {
+  it('renders the note as plain text, never as HTML', () => {
+    const evil = '<img src=x onerror=alert(1)><script>alert("x")</script><b>bold</b>';
+    const markup = html([ev('n1', 'settled', at(16, 9), { note: evil, internal: true })]);
+    expect(markup).toContain('&lt;script&gt;');
+    expect(markup).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(markup).not.toContain('<script');
+    expect(markup).not.toContain('<img');
+    expect(markup).not.toContain('<b>bold');
+  });
+});
+
+describe('ClaimHistory: Internal badge', () => {
+  it('a status event with a note is tagged Internal even if the backend does not set internal (every note is internal)', () => {
+    expect(html([ev('n2', 'settled', at(16, 9), { note: 'Paid', internal: false })])).toContain('Internal');
+  });
+});

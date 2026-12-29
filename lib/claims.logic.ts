@@ -156,7 +156,11 @@ export const canChangeClaimStatus = canViewAllClaims;
 export const visibleEvents = <E extends { internal: boolean }>(events: E[], user: ClaimUser): E[] =>
   canViewAllClaims(user) ? events : events.filter((e) => !e.internal);
 
+/** Agreed with backend: `ClaimStatusUpdate.note` maxLength. */
 export const INTERNAL_NOTE_MAX = 2000;
+
+/** PATCH /claims/:id/status body. `expectedStatus` = the status last read (backend answers 409 if it changed). */
+export interface StatusUpdateBody { status: string; expectedStatus: string; note: string | null }
 
 export const allowedTransitions = (status: string): readonly string[] => allowedStatusTransitions(status);
 
@@ -165,7 +169,7 @@ export const allowedTransitions = (status: string): readonly string[] => allowed
  * answers 409 if someone else changed it. The note is always internal (never shown to the client).
  */
 export function buildStatusUpdate(currentStatus: string, status: string, note: string):
-  { ok: true; body: { status: string; expectedStatus: string; note: string | null } } | { ok: false; error: string } {
+  { ok: true; body: StatusUpdateBody } | { ok: false; error: string } {
   if (!status) return { ok: false, error: 'Select a status' };
   if (status === currentStatus) return { ok: false, error: 'Select a status different from the current one' };
   if (!allowedTransitions(currentStatus).includes(status)) return { ok: false, error: 'This status change is not allowed' };
