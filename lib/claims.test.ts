@@ -154,3 +154,29 @@ describe('claimsService.updateStatus swagger errors', () => {
     expect(err.currentStatus).toBe('inReview');
   });
 });
+
+// Airline users get `visibleStatus` only: `status` is "Returned to ARTS only" (backend Swagger).
+describe('claims without internal status (airline users)', () => {
+  const res = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+  const claim = (code?: string) => ({
+    id: 'u1', type: 'incident',
+    ...(code && { visibleStatus: { code, label: 'x' } }),
+  });
+
+  it.each([
+    ['received', 'open'],
+    ['in_review', 'inReview'],
+    ['awaiting_you', 'awaitingYou'],
+    ['settled', 'settled'],
+    [undefined, 'unknown'],
+  ])('visibleStatus %s -> %s', async (code, status) => {
+    fetchWithAuth.mockResolvedValue(res({ data: claim(code) }));
+    const got = await claimsService.getById('u1');
+    expect(got?.status).toBe(status);
+  });
+
+  it('the list is mapped too', async () => {
+    fetchWithAuth.mockResolvedValue(res({ data: [claim('received')], count: 1, page: 1, pageSize: 20, totalPages: 1 }));
+    expect((await claimsService.list({ page: 1, pageSize: 20 })).data[0].status).toBe('open');
+  });
+});

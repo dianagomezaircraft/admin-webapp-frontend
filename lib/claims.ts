@@ -73,6 +73,14 @@ function conflictStatus(body: { currentStatus?: unknown; data?: { currentStatus?
   return typeof found === 'string' ? found : null;
 }
 
+// Airline users only get `visibleStatus`; `status` is "Returned to ARTS only" (backend Swagger). Its codes are
+// snake_case and not all documented: `received` and `in_review` are, the rest is assumed to follow ClaimStatus.
+type Visible = { code?: string } | null | undefined;
+const fromVisible = (v: Visible): string | null => {
+  if (!v?.code) return null;
+  return v.code === 'received' ? 'open' : v.code.replace(/_(\w)/g, (_, c: string) => c.toUpperCase());
+};
+
 // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
 /**
  * History reads `status`, `note`, `internal` and `actor`. The backend may send those as
@@ -96,6 +104,7 @@ const normalizeEvent = (e: BackendEvent): ClaimEvent => {
 };
 const normalize = (c: Claim): Claim => ({
   ...c,
+  status: c.status ?? fromVisible((c as Claim & { visibleStatus?: Visible }).visibleStatus) ?? 'unknown',
   type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type,
   events: (c.events ?? []).map((event) => normalizeEvent(event as BackendEvent)),
 });
