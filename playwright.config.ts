@@ -15,6 +15,6 @@ export default defineConfig({
     url: `http://localhost:${PORT}/auth/login`,
     timeout: 180_000,
     reuseExistingServer: false, // always our own server, with the mocked API URL
-    env: { NEXT_PUBLIC_API_URL: E2E_API_URL, NEXT_DIST_DIR: '.next-e2e' },
+    env: { NEXT_PUBLIC_API_URL: E2E_API_URL, NEXT_DIST_DIR: '.next-e2e', NEXT_PUBLIC_CLAIMS_MOCK: 'false' },
   },
 });

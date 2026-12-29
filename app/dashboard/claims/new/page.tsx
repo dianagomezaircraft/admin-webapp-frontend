@@ -6,10 +6,11 @@ import { ArrowLeft, CheckCircle2, Loader2 } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { ClaimField } from '@/components/claims/ClaimField';
-import { claimsService, type Claim } from '@/lib/claims';
-import { airlinesService, type Airline } from '@/lib/airlines';
+import { claimsService, getClaimAirlines, type Claim } from '@/lib/claims';
+import type { Airline } from '@/lib/airlines';
 import { authService } from '@/lib/auth';
 import { CLAIMS_SUBMIT_ENABLED, CLAIM_SCHEMAS, CLAIM_TYPES, WIZARD_STEPS, type ClaimType } from '@/lib/claims.config';
+import { CLAIMS_MOCK } from '@/lib/claims.mock';
 import { buildClaimData, validateAll, validateFields, visibleFields, type Values } from '@/lib/claims.logic';
 
 type Files = Record<'photos' | 'other_files', File[]>;
@@ -36,7 +37,7 @@ export default function NewClaimPage() {
   useEffect(() => {
     (async () => {
       try {
-        const data = (await airlinesService.getAll()).filter((a) => a.active);
+        const data = (await getClaimAirlines()).filter((a) => a.active);
         setAirlines(data);
         const u = authService.getUser();
         setValues((v) => ({
@@ -94,7 +95,7 @@ export default function NewClaimPage() {
       if (first) setStep(first.step);
       return;
     }
-    if (!CLAIMS_SUBMIT_ENABLED) {
+    if (!CLAIMS_SUBMIT_ENABLED && !CLAIMS_MOCK) {
       // Visual-only: nothing is sent to the API or to Storage.
       setError('Preview only: claim submission is not connected yet. Nothing was sent.');
       return;

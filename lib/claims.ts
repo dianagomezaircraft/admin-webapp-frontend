@@ -3,8 +3,16 @@ import { fetchWithAuth } from './auth';
 import { supabase } from './supabase';
 import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, type ClaimType } from './claims.config';
 import type { ListClaimsParams, ListClaimsResponse } from './claims.logic';
+import { airlinesService, type Airline } from './airlines';
+import { CLAIMS_MOCK, MOCK_AIRLINES, mockClaimsFetch } from './claims.mock';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+
+// Demo mode answers from lib/claims.mock.ts instead of the backend.
+const request = (url: string, options?: RequestInit) => (CLAIMS_MOCK ? mockClaimsFetch(url, options) : fetchWithAuth(url, options));
+
+/** Airlines shown on the claims screens. */
+export const getClaimAirlines = (): Promise<Airline[]> => (CLAIMS_MOCK ? Promise.resolve(MOCK_AIRLINES) : airlinesService.getAll());
 
 // Attachment payload we send when creating (our own upload to Storage).
 export interface ClaimAttachment {
@@ -65,7 +73,7 @@ export const claimsService = {
   async list(params: ListClaimsParams, signal?: AbortSignal): Promise<ListClaimsResponse<Claim>> {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
-    const response = await fetchWithAuth(`${API_URL}/claims?${qs}`, { signal });
+    const response = await request(`${API_URL}/claims?${qs}`, { signal });
     if (!response.ok) await fail(response, 'Failed to fetch claims');
     const body = (await response.json()) as ListClaimsResponse<Claim>;
     return { ...body, data: body.data.map(normalize) };
@@ -73,7 +81,7 @@ export const claimsService = {
 
   /** GET /claims/:id. Server-scoped: a claim of another airline comes back as 403/404, which we treat as "not found". */
   async getById(id: string): Promise<Claim | null> {
-    const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}`);
+    const response = await request(`${API_URL}/claims/${encodeURIComponent(id)}`);
     if (response.status === 404 || response.status === 403) return null;
     if (!response.ok) await fail(response, 'Failed to fetch claim');
     return normalize((await response.json()).data);
@@ -85,7 +93,7 @@ export const claimsService = {
    * (thrown here as StatusConflictError). The note is always internal. Returns the saved status, or null if the response has none.
    */
   async updateStatus(id: string, body: { status: string; expectedStatus: string; note: string | null }): Promise<string | null> {
-    const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/status`, {
+    const response = await request(`${API_URL}/claims/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     });
@@ -104,7 +112,7 @@ export const claimsService = {
    * Swagger, so `data.url`, `data.signedUrl` and top-level `url` are accepted (confirm against the backend).
    */
   async getAttachmentUrl(claimId: string, attachmentId: string): Promise<string> {
-    const response = await fetchWithAuth(
+    const response = await request(
       `${API_URL}/claims/${encodeURIComponent(claimId)}/attachments/${encodeURIComponent(attachmentId)}/url`,
     );
     if (!response.ok) await fail(response, 'Failed to get download link');
@@ -121,7 +129,7 @@ export const claimsService = {
     payload: { type: ClaimType; data: Record<string, string | number>; attachments: ClaimAttachment[] },
     idempotencyKey: string,
   ): Promise<Claim> {
-    const response = await fetchWithAuth(`${API_URL}/claims`, {
+    const response = await request(`${API_URL}/claims`, {
       method: 'POST',
       headers: { 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify(payload),
@@ -146,6 +154,10 @@ export const claimsService = {
     const uploaded: string[] = [];
     const result: ClaimAttachment[] = [];
     onProgress?.(0, jobs.length);
+    if (CLAIMS_MOCK) {
+      // Demo mode: keep only the file details, nothing is uploaded.
+      return jobs.map(({ fieldKey, file, path }) => ({ fieldKey, fileName: file.name, contentType: file.type, size: file.size, storagePath: path, uploadedAt: new Date().toISOString() }));
+    }
     try {
       for (const { fieldKey, file, path } of jobs) {
         const { error } = await supabase.storage.from(CLAIM_ATTACHMENTS_BUCKET).upload(path, file, { upsert: true, contentType: file.type || undefined });
