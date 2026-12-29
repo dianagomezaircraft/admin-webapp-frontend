@@ -105,6 +105,19 @@ describe('mock API: claims', () => {
   });
 
   it('answers other dashboard endpoints with an empty success list', async () => {
-    expect(await body(await call('/airlines'))).toMatchObject({ success: true, data: [] });
+    expect(await body(await call('/manuals'))).toMatchObject({ success: true, data: [] });
+  });
+});
+
+describe('mock API: claims by agent', () => {
+  const numbers = async (qs: string) => (await body(await call(`/claims?${qs}`))).data.map((c: { number: string }) => c.number);
+
+  it('filters by agent and unassigned, combined with the status', async () => {
+    const agents = (await body(await call('/claims/agents'))).data as { id: string; name: string }[];
+    const id = (name: string) => agents.find((a) => a.name === name)!.id;
+    expect(await numbers(`assignedTo=${id('Ana Agent')}`)).toEqual(['ARTS-000001', 'ARTS-000004']);
+    expect(await numbers(`assignedTo=${id('Ana Agent')}&status=open`)).toEqual(['ARTS-000004']);
+    expect(await numbers(`assignedTo=${id('Sara Agent')}`)).toEqual([]);
+    expect(await numbers('assignedTo=unassigned')).toEqual(['ARTS-000002']);
   });
 });

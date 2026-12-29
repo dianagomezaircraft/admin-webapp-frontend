@@ -23,8 +23,12 @@ Restart `npm run dev`. Remove the line (or set `false`) and restart to use the r
   | `ARTS-000001` | Incident, In review | Several attachments (PDF, image, text), every detail field, a field without a configured label (`Runway condition`), internal note in History |
   | `ARTS-000002` | Liability, Open | Claim **without** attachments |
   | `ARTS-000003` | Major loss, Settled | One attachment, full status history |
+  | `ARTS-000004` | Incident, Open | Second claim of `Ana Agent`, to combine the agent and status filters |
   | `ARTS-999999` or any unknown id | — | 404 page |
-  Claims can also be opened by UUID (`00000000-0000-4000-8000-000000000001` …`003`).
+  Claims can also be opened by UUID (`00000000-0000-4000-8000-000000000001` …`004`).
+- **Assigned agent** (proposed, the real API does not filter by it yet): `Ana Agent` has 000001 and 000004, `Luis Agent`
+  (inactive) has 000003, `Sara Agent` has none and 000002 is unassigned.
+- **List filters**: search, type, status, airline, incident dates and agent.
 - **Attachments**: `GET /claims/{id}/attachments/{attachmentId}/url` returns a new "signed" URL on every click
   (`/mock-files/<file>?token=…&expires=…`) pointing at dummy files in `public/mock-files/`.
 - **Status change**: works in memory, including internal notes. A page reload resets the data.

@@ -1,8 +1,8 @@
 // Dummy backend for QA/demo while the real API is unavailable. Enabled only with NEXT_PUBLIC_USE_MOCK_API=true
 // (see isMockApi in lib/auth.ts); never used otherwise. Shapes follow the backend Swagger (`/api-docs`).
 // State lives in memory: a page reload resets status changes.
-import type { Claim, ClaimEvent } from './claims';
-import { INTERNAL_NOTE_MAX, allowedTransitions } from './claims.logic';
+import type { Agent, Claim, ClaimEvent } from './claims';
+import { INTERNAL_NOTE_MAX, allowedTransitions, matchesAgent } from './claims.logic';
 
 type MockClaim = Claim;
 
@@ -13,6 +13,11 @@ const ev = (id: string, status: string | null, createdAt: string, note: string |
   ({ id, status, title: status ? '' : 'Note', note: null, internal: Boolean(note), createdAt, ...(note ? { internalNote: { body: note } } : {}) }) as ClaimEvent;
 
 const AIRLINE = { id: uuid(900), name: 'Avianca Demo', code: 'AV' };
+
+// PROPOSED: the real API does not filter by agent yet, and sends `assignedTo` as null.
+const ANA: Agent = { id: uuid(801), name: 'Ana Agent', email: 'ana.agent@example.com', active: true };
+const LUIS: Agent = { id: uuid(802), name: 'Luis Agent', email: 'luis.agent@example.com', active: false };
+const SARA: Agent = { id: uuid(803), name: 'Sara Agent', email: 'sara.agent@example.com', active: true };
 
 const SEED: MockClaim[] = [
   {
@@ -35,7 +40,7 @@ const SEED: MockClaim[] = [
       { id: uuid(103), name: 'witness-statement.txt', sizeLabel: '1 KB', mimeType: 'text/plain', url: '', isPhoto: false },
     ],
     events: [ev('e1', 'open', day(1, 15)), ev('e2', 'inReview', day(2, 10)), ev('e3', null, day(2, 11), 'Engine borescope requested.')],
-    airline: AIRLINE, createdAt: day(1, 15), updatedAt: day(2, 11),
+    airline: AIRLINE, assignedTo: ANA, createdAt: day(1, 15), updatedAt: day(2, 11),
   },
   {
     id: uuid(2), number: 'ARTS-000002', type: 'liability', status: 'open',
@@ -49,7 +54,7 @@ const SEED: MockClaim[] = [
     },
     attachments: [],
     events: [ev('e4', 'open', day(5, 9))],
-    airline: AIRLINE, createdAt: day(5, 9), updatedAt: day(5, 9),
+    airline: AIRLINE, assignedTo: null, createdAt: day(5, 9), updatedAt: day(5, 9),
   },
   {
     id: uuid(3), number: 'ARTS-000003', type: 'major_loss', status: 'settled',
@@ -62,7 +67,16 @@ const SEED: MockClaim[] = [
     },
     attachments: [{ id: uuid(104), name: 'incident-report.pdf', sizeLabel: '1 KB', mimeType: 'application/pdf', url: '', isPhoto: false }],
     events: [ev('e5', 'open', day(8, 23)), ev('e6', 'inReview', day(9)), ev('e7', 'settled', day(12))],
-    airline: AIRLINE, createdAt: day(8, 23), updatedAt: day(12),
+    airline: AIRLINE, assignedTo: LUIS, createdAt: day(8, 23), updatedAt: day(12),
+  },
+  {
+    id: uuid(4), number: 'ARTS-000004', type: 'incident', status: 'open',
+    lossDate: day(10), registration: 'N321AV', location: 'Cali (CLO)',
+    reporterName: 'Pedro Gomez', reporterEmail: 'pedro.gomez@airline.test',
+    form: { fullName: 'Pedro Gomez', email: 'pedro.gomez@airline.test', time: '11:20', location: 'Cali (CLO)', description: 'Hail damage found during the walkaround.' },
+    attachments: [],
+    events: [ev('e8', 'open', day(10, 12))],
+    airline: AIRLINE, assignedTo: ANA, createdAt: day(10, 12), updatedAt: day(10, 12),
   },
 ];
 
@@ -107,14 +121,23 @@ export async function mockFetch(input: string, init: RequestInit = {}): Promise<
 
   if (!headers.get('Authorization')?.startsWith('Bearer ')) return err(401, 'No token provided');
 
+  if (path === '/airlines' && method === 'GET') return json(200, { success: true, data: [AIRLINE] });
+
   // ---- claims
+  if (path === '/claims/agents' && method === 'GET') return json(200, { success: true, data: [ANA, LUIS, SARA], count: 3 });
+
   if (path === '/claims' && method === 'GET') {
     const q = url.searchParams;
     const page = Number(q.get('page') ?? 1);
     const pageSize = Number(q.get('pageSize') ?? 20);
     const text = (q.get('q') ?? '').toLowerCase();
     const type = q.get('type') === 'majorLoss' ? 'major_loss' : q.get('type');
+    const [agent, from, to] = ['assignedTo', 'dateFrom', 'dateTo'].map((k) => q.get(k));
+    const lossDay = (c: MockClaim) => c.lossDate?.slice(0, 10) ?? '';
     const rows = claims.filter((c) =>
+      (!agent || matchesAgent(c, agent)) &&
+      (!from || lossDay(c) >= from) && (!to || lossDay(c) <= to) &&
+      (!q.get('airlineId') || c.airline?.id === q.get('airlineId')) &&
       (!q.get('status') || c.status === q.get('status')) &&
       (!type || c.type === type) &&
       (!text || [c.number, c.registration, c.reporterName, c.location].some((v) => v?.toLowerCase().includes(text))));
