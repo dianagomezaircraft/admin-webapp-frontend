@@ -41,6 +41,17 @@ export interface Claim {
   updatedAt: string;
 }
 
+export interface ClaimMessage {
+  id: string;
+  /** `inbound` = agent reply received by email (Swagger). `outbound` = airline user: ASSUMPTION, confirm with backend. */
+  direction: string;
+  senderEmail: string | null;
+  body: string;
+  createdAt: string;
+  /** NOT in the backend Swagger yet: provisional name, confirm with backend. null = unknown, the UI shows nothing. */
+  deliveryStatus: 'delivered' | 'failed' | null;
+}
+
 /** PATCH status answered 409: another user changed the claim first. `currentStatus` is the real one (null if the body had none). */
 export class StatusConflictError extends Error {
   constructor(message: string, public currentStatus: string | null) {
@@ -64,6 +75,10 @@ function conflictStatus(body: { currentStatus?: unknown; data?: { currentStatus?
 // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
 const normalize = (c: Claim): Claim => ({ ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type });
 
+/** Oldest first; same instant -> by id, so the order never jumps between refreshes. */
+const sortMessages = (messages: ClaimMessage[]) =>
+  [...messages].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
+
 export const claimsService = {
   /**
    * GET /claims (backend Swagger): server-side filters + paging. Airline users only get their airline;
@@ -84,6 +99,22 @@ export const claimsService = {
     if (response.status === 404 || response.status === 403) return null;
     if (!response.ok) await fail(response, 'Failed to fetch claim');
     return normalize((await response.json()).data);
+  },
+
+  /** GET /claims/:id/messages: the whole conversation (the endpoint has no paging), oldest first. */
+  async getMessages(id: string): Promise<ClaimMessage[]> {
+    const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/messages`);
+    if (!response.ok) await fail(response, 'Failed to fetch messages');
+    const { data } = await response.json();
+    if (!Array.isArray(data)) throw new Error('Unexpected messages response');
+    return sortMessages(data.map((m): ClaimMessage => ({
+      id: m.id,
+      direction: m.direction,
+      senderEmail: m.senderEmail ?? null,
+      body: m.body ?? '',
+      createdAt: m.createdAt,
+      deliveryStatus: m.deliveryStatus === 'delivered' || m.deliveryStatus === 'failed' ? m.deliveryStatus : null,
+    })));
   },
 
   /**

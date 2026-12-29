@@ -41,6 +41,11 @@ Body: `{ "status": "<ClaimStatus>", "expectedStatus": "<ClaimStatus>", "note"?: 
 - A stale `expectedStatus` returns 409 with `currentStatus`. Internal notes are not returned to airline clients.
 - Errors: non-2xx with `{ message }` or `{ error }`.
 
+### `GET /claims/:id/messages` — path and fields from the backend Swagger; the response wrapper is assumed
+Returns `{ success, data: ClaimMessage[] }` with `{ id, direction: "inbound" | "outbound", senderEmail, body, createdAt }`. No paging. Shown to ARTS only in the portal.
+- **To confirm:** `inbound` is the agent's email reply; `outbound` is assumed to be the airline user.
+- **Pending from backend:** delivery status. The portal reads a provisional `deliveryStatus`: `"delivered" | "failed"`; without it nothing is shown.
+
 > Note: the rest of this document predates the real Swagger (e.g. claim number `ARTS-YYYY-NNNNNN`, `majorLoss`, `form` shape). Treat `/api-docs` as the source of truth.
 
 ## Claim

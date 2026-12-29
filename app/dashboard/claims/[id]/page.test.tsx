@@ -4,13 +4,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 
 const updateStatus = vi.fn();
 const getById = vi.fn();
+const getMessages = vi.fn();
+let role = 'SUPER_ADMIN';
 
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: 'ARTS-2026-000001' }), notFound: () => { throw new Error('notFound'); } }));
-vi.mock('@/lib/auth', () => ({ authService: { getUser: () => ({ role: 'SUPER_ADMIN' }) }, fetchWithAuth: vi.fn() }));
+vi.mock('@/lib/auth', () => ({ authService: { getUser: () => ({ role }) }, fetchWithAuth: vi.fn() }));
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 vi.mock('@/lib/claims', async () => {
   const actual = await vi.importActual<typeof import('@/lib/claims')>('@/lib/claims');
-  return { ...actual, claimsService: { getById, updateStatus, getAttachmentUrl: vi.fn() } };
+  return { ...actual, claimsService: { getById, getMessages, updateStatus, getAttachmentUrl: vi.fn() } };
 });
 
 const { StatusConflictError } = await import('@/lib/claims');
@@ -30,8 +32,31 @@ const open = async (status = 'open') => {
 const choose = (value: string) => fireEvent.change(screen.getByLabelText('Status'), { target: { value } });
 const confirmBtn = () => screen.getByRole('button', { name: /Confirm change|Updating/ });
 
-beforeEach(() => { updateStatus.mockReset(); getById.mockReset(); });
+beforeEach(() => { role = 'SUPER_ADMIN'; updateStatus.mockReset(); getById.mockReset(); getMessages.mockReset().mockResolvedValue([]); });
 afterEach(cleanup);
+
+describe('claim conversation', () => {
+  it('ARTS sees it, requested with the claim UUID', async () => {
+    await open();
+    expect(await screen.findByText('No messages yet')).toBeTruthy();
+    expect(getMessages).toHaveBeenCalledExactlyOnceWith('uuid-1');
+  });
+
+  it.each(['ADMIN', 'VIEWER'])('%s (airline) does not see it and the messages are not requested', async (r) => {
+    role = r;
+    await open();
+    expect(screen.queryByText('Conversation')).toBeNull();
+    expect(getMessages).not.toHaveBeenCalled();
+  });
+
+  it('a messages error does not block the claim', async () => {
+    getMessages.mockRejectedValue(new Error('500'));
+    await open();
+    expect(await screen.findByText(/couldn't load the conversation/)).toBeTruthy();
+    expect(screen.getByLabelText('Status')).toBeTruthy();
+    expect(screen.getByText('History')).toBeTruthy();
+  });
+});
 
 describe('claim status change', () => {
   it('only the allowed transitions are offered', async () => {

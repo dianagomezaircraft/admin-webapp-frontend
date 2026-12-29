@@ -112,3 +112,29 @@ describe('claimsService.updateStatus swagger errors', () => {
     expect(err.currentStatus).toBe('inReview');
   });
 });
+
+describe('claimsService.getMessages', () => {
+  const msg = (id: string, createdAt: string, extra = {}) => ({ id, direction: 'inbound', senderEmail: 'agent@arts.test', body: id, createdAt, ...extra });
+  const ok = (data: unknown) => fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ success: true, data }) });
+
+  it('GETs /claims/:id/messages and returns them oldest first (ties by id)', async () => {
+    ok([msg('c', '2026-12-28T10:00:00Z'), msg('b', '2026-12-27T10:00:00Z'), msg('a', '2026-12-27T05:00:00-05:00')]);
+    expect((await claimsService.getMessages('abc')).map((m) => m.id)).toEqual(['a', 'b', 'c']);
+    expect(fetchWithAuth.mock.calls[0][0]).toMatch(/\/claims\/abc\/messages$/);
+  });
+
+  it('delivery status: only delivered and failed are trusted, anything else is unknown', async () => {
+    ok([
+      msg('1', '2026-12-01T00:00:00Z', { deliveryStatus: 'delivered' }), msg('2', '2026-12-02T00:00:00Z', { deliveryStatus: 'failed' }),
+      msg('3', '2026-12-03T00:00:00Z', { deliveryStatus: 'queued' }), msg('4', '2026-12-04T00:00:00Z'),
+    ]);
+    expect((await claimsService.getMessages('abc')).map((m) => m.deliveryStatus)).toEqual(['delivered', 'failed', null, null]);
+  });
+
+  it('throws on an error or an unexpected body, instead of looking like an empty conversation', async () => {
+    fetchWithAuth.mockResolvedValue({ ok: false, status: 500, json: async () => ({ error: 'Boom' }) });
+    await expect(claimsService.getMessages('abc')).rejects.toThrow('Boom');
+    ok(undefined);
+    await expect(claimsService.getMessages('abc')).rejects.toThrow('Unexpected messages response');
+  });
+});
