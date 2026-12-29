@@ -5,9 +5,15 @@ import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import type { ClaimMessage } from '@/lib/claims';
+import type { ClaimMessage, MessageStatus } from '@/lib/claims';
 
 const AUTHOR: Record<string, string> = { inbound: 'ARTS agent', outbound: 'User' };
+const STATUS: Record<MessageStatus, { label: string; variant: 'gray' | 'blue' | 'green' | 'red' }> = {
+  sending: { label: 'Sending', variant: 'gray' },
+  sent: { label: 'Sent', variant: 'blue' },
+  delivered: { label: 'Delivered', variant: 'green' },
+  failed: { label: 'Not delivered', variant: 'red' },
+};
 const when = (iso: string) =>
   new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
 
@@ -67,7 +73,7 @@ export function ClaimConversation({ claimId, load }: { claimId: string; load: (c
               <li
                 key={m.id}
                 className={`rounded-md border px-4 py-3 text-sm ${
-                  m.deliveryStatus === 'failed' ? 'border-red-300 bg-red-50' : m.direction === 'inbound' ? 'border-blue-200 bg-blue-50' : 'border-gray-200 bg-white'
+                  m.status === 'failed' ? 'border-red-300 bg-red-50' : m.direction === 'inbound' ? 'border-blue-200 bg-blue-50' : 'border-gray-200 bg-white'
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -79,9 +85,9 @@ export function ClaimConversation({ claimId, load }: { claimId: string; load: (c
                 </div>
                 {/* Plain text on purpose: React escapes it, never render it as HTML. */}
                 <p className="mt-1 text-gray-800 whitespace-pre-wrap break-words">{m.body}</p>
-                {m.deliveryStatus && (
+                {m.status && (
                   <div className="mt-2">
-                    {m.deliveryStatus === 'failed' ? <Badge variant="red">Not delivered</Badge> : <Badge variant="green">Delivered</Badge>}
+                    <Badge variant={STATUS[m.status].variant}>{STATUS[m.status].label}</Badge>
                   </div>
                 )}
               </li>

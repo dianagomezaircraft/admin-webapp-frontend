@@ -14,8 +14,10 @@ const CLAIM = {
 };
 
 /** Mocked backend. `messages` can grow during the test, like a reply arriving by email. */
+type Message = { id: string; direction: string; senderEmail: string; body: string; createdAt: string; status?: string };
+
 async function mockApi(page: Page, role: string) {
-  const messages = [
+  const messages: Message[] = [
     { id: 'm2', direction: 'inbound', senderEmail: 'agent@arts.test', body: 'Thanks, I will review it.', createdAt: '2026-12-27T16:42:00.000Z' },
     { id: 'm1', direction: 'outbound', senderEmail: 'ana@airline.test', body: 'Here are the photos.', createdAt: '2026-12-27T14:10:00.000Z' },
   ];
@@ -30,7 +32,15 @@ async function mockApi(page: Page, role: string) {
     }
     if (req.headers()['authorization'] !== `Bearer ${TOKEN}`) return json(401, { message: 'Unauthorized' });
     if (path === `/claims/${NUMBER}`) return json(200, { success: true, data: CLAIM });
-    if (path === `/claims/${ID}/messages`) return json(200, { success: true, data: messages });
+    if (path === `/claims/${ID}/messages`) {
+      // Like the backend: newest first, `limit` per page, `before` = id of the oldest message already loaded.
+      const query = new URL(req.url()).searchParams;
+      const newest = [...messages].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      const start = query.get('before') ? newest.findIndex((m) => m.id === query.get('before')) + 1 : 0;
+      const data = newest.slice(start, start + Number(query.get('limit') ?? 20));
+      const hasMore = start + data.length < newest.length;
+      return json(200, { success: true, data, count: data.length, hasMore, nextCursor: hasMore ? data[data.length - 1].id : null });
+    }
     if (path.startsWith('/claims/')) return json(404, { message: 'Not found' });
     return json(200, { success: true, data: [] });
   });
@@ -56,6 +66,25 @@ test('ARTS reads the user and agent messages in order, and a refresh brings a ne
   messages.push({ id: 'm3', direction: 'inbound', senderEmail: 'agent@arts.test', body: 'Please send the report.', createdAt: '2026-12-28T09:00:00.000Z' });
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(items.nth(2)).toContainText('Please send the report.');
+});
+
+test('a conversation longer than one page is shown whole, and a failed message stands out', async ({ page }) => {
+  const { messages, requested } = await mockApi(page, 'SUPER_ADMIN');
+  messages.length = 0;
+  for (let i = 1; i <= 60; i++) {
+    messages.push({
+      id: `m${i}`, direction: 'outbound', senderEmail: 'ana@airline.test', body: `Message number ${i}.`,
+      createdAt: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString(), status: i === 60 ? 'failed' : 'delivered',
+    });
+  }
+  await openClaim(page);
+  const items = page.getByRole('list', { name: 'Messages' }).getByRole('listitem');
+  await expect(items).toHaveCount(60);
+  await expect(items.first()).toContainText('Message number 1.');
+  await expect(items.first()).toContainText('Delivered');
+  await expect(items.last()).toContainText('Message number 60.');
+  await expect(items.last()).toContainText('Not delivered');
+  expect(requested.filter((p) => p.endsWith('/messages')).length % 2).toBe(0); // two pages per load
 });
 
 test('an airline user does not see the conversation nor request it', async ({ page }) => {

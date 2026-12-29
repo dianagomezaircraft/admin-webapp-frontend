@@ -162,15 +162,38 @@ describe('claimsService.getMessages', () => {
   it('GETs /claims/:id/messages and returns them oldest first (ties by id)', async () => {
     ok([msg('c', '2026-12-28T10:00:00Z'), msg('b', '2026-12-27T10:00:00Z'), msg('a', '2026-12-27T05:00:00-05:00')]);
     expect((await claimsService.getMessages('abc')).map((m) => m.id)).toEqual(['a', 'b', 'c']);
-    expect(fetchWithAuth.mock.calls[0][0]).toMatch(/\/claims\/abc\/messages$/);
+    expect(fetchWithAuth).toHaveBeenCalledTimes(1);
+    expect(fetchWithAuth.mock.calls[0][0]).toMatch(/\/claims\/abc\/messages\?limit=50$/);
   });
 
-  it('delivery status: only delivered and failed are trusted, anything else is unknown', async () => {
+  const page = (data: unknown, more: object) => ({ ok: true, json: async () => ({ success: true, data, ...more }) });
+
+  it('follows nextCursor until hasMore is false and joins the pages, without repeating a message', async () => {
+    fetchWithAuth
+      .mockResolvedValueOnce(page([msg('d', '2026-12-04T00:00:00Z'), msg('c', '2026-12-03T00:00:00Z')], { hasMore: true, nextCursor: 'c/1' }))
+      .mockResolvedValueOnce(page([msg('c', '2026-12-03T00:00:00Z'), msg('b', '2026-12-02T00:00:00Z')], { hasMore: true, nextCursor: 'b' }))
+      .mockResolvedValueOnce(page([msg('a', '2026-12-01T00:00:00Z')], { hasMore: false, nextCursor: null }));
+    expect((await claimsService.getMessages('abc')).map((m) => m.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(fetchWithAuth.mock.calls.map(([url]) => new URL(url, 'http://x').searchParams.get('before'))).toEqual([null, 'c/1', 'b']);
+  });
+
+  it('throws if a page fails or the cursor is missing or repeated, instead of showing half a conversation', async () => {
+    const first = page([msg('b', '2026-12-02T00:00:00Z')], { hasMore: true, nextCursor: 'b' });
+    fetchWithAuth.mockResolvedValueOnce(first).mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({ error: 'Boom' }) });
+    await expect(claimsService.getMessages('abc')).rejects.toThrow('Boom');
+    fetchWithAuth.mockResolvedValueOnce(page([], { hasMore: true, nextCursor: null }));
+    await expect(claimsService.getMessages('abc')).rejects.toThrow('Unexpected messages response');
+    fetchWithAuth.mockResolvedValueOnce(first).mockResolvedValueOnce(first);
+    await expect(claimsService.getMessages('abc')).rejects.toThrow('Unexpected messages response');
+  });
+
+  it('status: the four agreed values are kept, anything else is unknown', async () => {
     ok([
-      msg('1', '2026-12-01T00:00:00Z', { deliveryStatus: 'delivered' }), msg('2', '2026-12-02T00:00:00Z', { deliveryStatus: 'failed' }),
-      msg('3', '2026-12-03T00:00:00Z', { deliveryStatus: 'queued' }), msg('4', '2026-12-04T00:00:00Z'),
+      msg('1', '2026-12-01T00:00:00Z', { status: 'sending' }), msg('2', '2026-12-02T00:00:00Z', { status: 'sent' }),
+      msg('3', '2026-12-03T00:00:00Z', { status: 'delivered' }), msg('4', '2026-12-04T00:00:00Z', { status: 'failed' }),
+      msg('5', '2026-12-05T00:00:00Z', { status: 'queued' }), msg('6', '2026-12-06T00:00:00Z'),
     ]);
-    expect((await claimsService.getMessages('abc')).map((m) => m.deliveryStatus)).toEqual(['delivered', 'failed', null, null]);
+    expect((await claimsService.getMessages('abc')).map((m) => m.status)).toEqual(['sending', 'sent', 'delivered', 'failed', null, null]);
   });
 
   it('throws on an error or an unexpected body, instead of looking like an empty conversation', async () => {

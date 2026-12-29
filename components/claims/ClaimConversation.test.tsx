@@ -5,7 +5,7 @@ import type { ClaimMessage } from '@/lib/claims';
 import { ClaimConversation } from './ClaimConversation';
 
 const msg = (id: string, over: Partial<ClaimMessage> = {}): ClaimMessage => ({
-  id, direction: 'outbound', senderEmail: 'emma@airline.test', body: `text ${id}`, createdAt: '2026-12-27T14:10:00Z', deliveryStatus: null, ...over,
+  id, direction: 'outbound', senderEmail: 'emma@airline.test', body: `text ${id}`, createdAt: '2026-12-27T14:10:00Z', status: null, ...over,
 });
 const items = () => screen.getAllByRole('listitem');
 
@@ -37,14 +37,20 @@ describe('ClaimConversation', () => {
     ]);
   });
 
-  it('a failed message stands out from a delivered one; unknown delivery says nothing', async () => {
-    const list = [msg('1', { deliveryStatus: 'delivered' }), msg('2', { deliveryStatus: 'failed' }), msg('3')];
+  it('each status has its own label and a failed message stands out; an unknown status says nothing', async () => {
+    const list = [
+      msg('1', { status: 'delivered' }), msg('2', { status: 'failed' }), msg('3'), msg('4', { status: 'sending' }), msg('5', { status: 'sent' }),
+    ];
     render(<ClaimConversation claimId="c1" load={vi.fn().mockResolvedValue(list)} />);
     await screen.findByText('text 1');
-    const [ok, failed, unknown] = items();
+    const [ok, failed, unknown, sending, sent] = items();
     expect(within(ok).getByText('Delivered')).toBeTruthy();
     expect(within(failed).getByText('Not delivered')).toBeTruthy();
-    expect(unknown.textContent).not.toMatch(/delivered/i);
+    expect(failed.className).toContain('red');
+    expect(ok.className).not.toContain('red');
+    expect(within(sending).getByText('Sending')).toBeTruthy();
+    expect(within(sent).getByText('Sent')).toBeTruthy();
+    expect(unknown.textContent).not.toMatch(/deliver|sen[dt]/i);
   });
 
   it('HTML in a message is shown as text', async () => {
