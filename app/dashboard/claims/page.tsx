@@ -9,10 +9,13 @@ import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import { Plus, Search, Loader2 } from 'lucide-react';
 import { ClaimCounters } from '@/components/claims/ClaimCounters';
-import { claimsService, type Claim } from '@/lib/claims';
+import { claimsService, type Agent, type Claim } from '@/lib/claims';
 import { airlinesService, type Airline } from '@/lib/airlines';
 import { authService } from '@/lib/auth';
 import {
+  AgentFilterError,
+  UNASSIGNED,
+  agentOptions,
   canViewAllClaims,
   debounce,
   hasClaimFilters,
@@ -42,7 +45,7 @@ const selectClass = 'px-4 py-2 border border-gray-300 rounded focus:outline-none
 
 const SEARCH_DEBOUNCE_MS = 300;
 
-type ListResult = { key: string; data?: ListClaimsResponse<Claim>; error?: string };
+type ListResult = { key: string; data?: ListClaimsResponse<Claim>; error?: string; agentFilterFailed?: boolean };
 
 const Spinner = ({ label }: { label: string }) => (
   <div className="flex items-center justify-center min-h-[300px]">
@@ -72,6 +75,8 @@ function ClaimsList() {
   const [airlines, setAirlines] = useState<Airline[] | null>(null);
   const [airlinesAttempt, setAirlinesAttempt] = useState(0);
   const [airlinesError, setAirlinesError] = useState<{ attempt: number; message: string } | null>(null);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [agentsFailed, setAgentsFailed] = useState(false);
   const [claimsAttempt, setClaimsAttempt] = useState(0);
   const [result, setResult] = useState<ListResult | null>(null);
 
@@ -108,15 +113,28 @@ function ClaimsList() {
     return () => { cancelled = true; };
   }, [viewAll, airlinesAttempt]);
 
+  useEffect(() => {
+    if (!viewAll) return;
+    let cancelled = false;
+    claimsService.listAllAgents()
+      .then((list) => !cancelled && setAgents(list))
+      .catch((err: unknown) => {
+        console.error('Error loading agents:', err);
+        if (!cancelled) setAgentsFailed(true); // the list and the other filters keep working
+      });
+    return () => { cancelled = true; };
+  }, [viewAll]);
+
   // The airline filter only applies to SUPER_ADMIN (the backend ignores airlineId otherwise).
   const airlineCode = viewAll ? filters.airline : undefined;
+  const agentFilter = viewAll ? filters.agent : undefined; // ARTS only too
   const waitingForAirlines = !!airlineCode && !airlines;
   const failedAirlines = waitingForAirlines && airlinesError?.attempt === airlinesAttempt;
   const airlineFound = !airlineCode || !!airlines?.some((a) => a.code.toLowerCase() === airlineCode.toLowerCase());
 
   const params = useMemo(
-    () => toApiParams({ ...filters, airline: airlineCode }, airlineCode ? (airlines ?? []) : []),
-    [filters, airlineCode, airlines],
+    () => toApiParams({ ...filters, airline: airlineCode, agent: agentFilter }, airlineCode ? (airlines ?? []) : []),
+    [filters, airlineCode, agentFilter, airlines],
   );
   const requestKey = `${JSON.stringify(params)}#${claimsAttempt}`;
   const blocked = viewAll === null || waitingForAirlines;
@@ -137,7 +155,7 @@ function ClaimsList() {
       .catch((err: unknown) => {
         if (ctrl.signal.aborted) return;
         console.error('Error loading claims:', err);
-        setResult({ key: requestKey, error: err instanceof Error ? err.message : 'Failed to load claims' });
+        setResult({ key: requestKey, error: err instanceof Error ? err.message : 'Failed to load claims', agentFilterFailed: err instanceof AgentFilterError });
       });
     return () => ctrl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- navigate/filters only matter through `params`/`requestKey`
@@ -155,7 +173,7 @@ function ClaimsList() {
   const data = current?.data;
   const error = failedAirlines ? airlinesError?.message : current?.error;
   const loading = !error && !data;
-  const hasFilters = hasClaimFilters(filters, !!(airlineCode && airlineFound));
+  const hasFilters = hasClaimFilters({ ...filters, agent: agentFilter }, !!(airlineCode && airlineFound));
 
   const retry = () => (failedAirlines ? setAirlinesAttempt((n) => n + 1) : setClaimsAttempt((n) => n + 1));
   const clearFilters = () => {
@@ -164,12 +182,18 @@ function ClaimsList() {
     navigate({ page: 1 });
   };
 
+  const agentChoices = agentOptions(agents);
+  const columns = CLAIM_LIST_COLUMNS.filter((col) => col.kind !== 'agent' || viewAll);
+
   const renderCell = (c: Claim, col: (typeof CLAIM_LIST_COLUMNS)[number]) => {
     switch (col.kind) {
       case 'type':
         return CLAIM_TYPES.find((t) => t.id === c.type)?.label ?? c.type;
       case 'airline':
         return c.airline ? `${c.airline.name} (${c.airline.code})` : '—';
+      case 'agent':
+        if (c.assignedTo === undefined) return '—'; // the backend did not say
+        return c.assignedTo ? c.assignedTo.name || c.assignedTo.email || '—' : <span className="text-gray-500">Unassigned</span>;
       case 'lossDate': {
         const time = typeof c.form?.time === 'string' ? c.form.time : '';
         return `${formatDate(c.lossDate, true)}${time ? ' ' + time : ''}`;
@@ -212,8 +236,8 @@ function ClaimsList() {
 
       <Card>
         <CardContent className="p-4 space-y-3">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="flex-1 relative">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-4">
+            <div className="flex-1 relative sm:min-w-60">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
               <Input
                 placeholder="Search by claim number, registration, reporter or location..."
@@ -240,6 +264,16 @@ function ClaimsList() {
                 {(airlines ?? []).map((a) => <option key={a.id} value={a.code}>{a.name}</option>)}
               </select>
             )}
+            {viewAll && (
+              <select aria-label="Assigned agent" className={`${selectClass} sm:max-w-60`} value={agentFilter ?? ''} onChange={(e) => setFilter({ agent: e.target.value || undefined })}>
+                <option value="">All Agents</option>
+                <option value={UNASSIGNED}>Unassigned</option>
+                {agentChoices.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                {/* The filter in the URL stays visible while the agents load, or if that agent is not in the list. */}
+                {agentFilter && agentFilter !== UNASSIGNED && !agentChoices.some((a) => a.id === agentFilter) && <option value={agentFilter}>Selected agent</option>}
+                {agentsFailed && <option disabled>Couldn&apos;t load agents</option>}
+              </select>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-sm text-gray-500">
             <span>Date of incident:</span>
@@ -264,7 +298,7 @@ function ClaimsList() {
       </Card>
 
       {/* ARTS only: airline users neither see the counters nor request them. */}
-      {viewAll && !blocked && <ClaimCounters params={toCountParams(params)} load={claimsService.countsByStatus} />}
+      {viewAll && !blocked && !current?.agentFilterFailed && <ClaimCounters params={toCountParams(params)} load={claimsService.countsByStatus} />}
 
       {error ? (
         <Card className="border-red-200 bg-red-50">
@@ -296,7 +330,7 @@ function ClaimsList() {
               <table className="w-full">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
-                    {CLAIM_LIST_COLUMNS.map((col) => (
+                    {columns.map((col) => (
                       <th key={col.key} className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         {col.label}
                       </th>
@@ -306,7 +340,7 @@ function ClaimsList() {
                 <tbody className="bg-white divide-y divide-gray-200">
                   {claims.map((c) => (
                     <tr key={c.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => router.push(`/dashboard/claims/${c.id}`)}>
-                      {CLAIM_LIST_COLUMNS.map((col) => (
+                      {columns.map((col) => (
                         <td key={col.key} className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                           {renderCell(c, col)}
                         </td>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { debounce, hasClaimFilters, normalizeClaimId, parseClaimFilters, serializeClaimFilters, toApiParams } from './claims.logic';
+import { agentOptions, debounce, hasClaimFilters, matchesAgent, normalizeClaimId, parseClaimFilters, serializeClaimFilters, toApiParams } from './claims.logic';
 
 const parse = (qs: string) => parseClaimFilters(new URLSearchParams(qs));
 
@@ -51,6 +51,46 @@ describe('toApiParams', () => {
 
   it('omits an unknown airline', () => {
     expect(toApiParams({ page: 1, airline: 'ZZ' }, airlines)).toEqual({ page: 1, pageSize: 20 });
+  });
+});
+
+describe('agent filter', () => {
+  it('agent = ana gives ?agent=ana, and is read back', () => {
+    expect(serializeClaimFilters({ page: 1, agent: 'ana' }).toString()).toBe('agent=ana');
+    expect(parse('agent=ana')).toEqual({ page: 1, agent: 'ana' });
+  });
+
+  it('combines with the status, in the URL and in the API params', () => {
+    const qs = 'status=open&agent=unassigned';
+    expect(serializeClaimFilters(parse(qs)).toString()).toBe(qs);
+    expect(toApiParams(parse(qs))).toEqual({ page: 1, pageSize: 20, status: 'open', assignedTo: 'unassigned' });
+  });
+
+  it('ignores invalid values and counts as an active filter', () => {
+    expect(parse('agent=a%20b')).toEqual({ page: 1 });
+    expect(hasClaimFilters({ page: 1, agent: 'ana' })).toBe(true);
+  });
+
+  it('matchesAgent: a claim that does not say its agent never matches', () => {
+    expect(matchesAgent({ assignedTo: { id: 'ana' } }, 'ana')).toBe(true);
+    expect(matchesAgent({ assignedTo: { id: 'luis' } }, 'ana')).toBe(false);
+    expect(matchesAgent({ assignedTo: null }, 'ana')).toBe(false);
+    expect(matchesAgent({ assignedTo: null }, 'unassigned')).toBe(true);
+    expect(matchesAgent({ assignedTo: { id: 'ana' } }, 'unassigned')).toBe(false);
+    expect(matchesAgent({}, 'ana')).toBe(false);
+    expect(matchesAgent({}, 'unassigned')).toBe(false);
+  });
+
+  it('agentOptions sorts by name, marks inactive agents and tells repeated names apart', () => {
+    expect(agentOptions([
+      { id: '1', name: 'Luis', email: 'luis@example.com', active: false },
+      { id: '2', name: 'Ana', email: 'ana1@example.com', active: true },
+      { id: '3', name: 'Ana', email: 'ana2@example.com', active: true },
+      { id: '4', name: '', email: 'zoe@example.com', active: true },
+    ])).toEqual([
+      { id: '2', label: 'Ana (ana1@example.com)' }, { id: '3', label: 'Ana (ana2@example.com)' },
+      { id: '1', label: 'Luis (inactive)' }, { id: '4', label: 'zoe@example.com' },
+    ]);
   });
 });
 

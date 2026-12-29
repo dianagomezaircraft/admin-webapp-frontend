@@ -175,3 +175,32 @@ describe('claimsService.countsByStatus', () => {
     await expect(claimsService.countsByStatus({})).rejects.toThrow('Boom');
   });
 });
+
+describe('claims by agent', () => {
+  const row = (assignedTo: unknown) => ({ id: 'c1', type: 'incident', events: [], assignedTo });
+  const answer = (...rows: unknown[]) =>
+    fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ success: true, data: rows, count: rows.length, page: 1, pageSize: 20, totalPages: 1 }) });
+  const list = (assignedTo?: string) => claimsService.list({ page: 1, pageSize: 20, status: 'open', assignedTo });
+
+  it('sends the agent next to the other filters', async () => {
+    answer(row({ id: 'ana', name: 'Ana' }));
+    expect((await list('ana')).data).toHaveLength(1);
+    expect(fetchWithAuth.mock.calls[0][0]).toMatch(/status=open&assignedTo=ana$/);
+  });
+
+  it('fails instead of showing claims of others when the backend ignores the filter', async () => {
+    answer(row({ id: 'ana', name: 'Ana' }), row(null));
+    await expect(list('ana')).rejects.toThrow('Filtering by agent is not available yet.');
+    await expect(list('unassigned')).rejects.toThrow('Filtering by agent is not available yet.');
+    await expect(claimsService.countsByStatus({ assignedTo: 'luis' })).rejects.toThrow('Filtering by agent');
+    expect((await list()).data).toHaveLength(2);
+  });
+
+  it('listAllAgents returns every agent, and fails on an unexpected answer', async () => {
+    const agents = [{ id: 'ana', name: 'Ana', active: true }, { id: 'luis', name: 'Luis', active: false }];
+    fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ success: true, data: agents }) });
+    expect(await claimsService.listAllAgents()).toEqual(agents);
+    fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
+    await expect(claimsService.listAllAgents()).rejects.toThrow('Unexpected agents response');
+  });
+});

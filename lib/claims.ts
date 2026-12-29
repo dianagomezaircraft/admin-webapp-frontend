@@ -2,7 +2,7 @@
 import { fetchWithAuth } from './auth';
 import { supabase } from './supabase';
 import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, CLAIM_STATUSES, type ClaimType } from './claims.config';
-import { countByStatus, safeStorageFileName, type ClaimCountParams, type ListClaimsParams, type ListClaimsResponse, type StatusUpdateBody } from './claims.logic';
+import { AgentFilterError, countByStatus, matchesAgent, safeStorageFileName, type ClaimCountParams, type ListClaimsParams, type ListClaimsResponse, type StatusUpdateBody } from './claims.logic';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -15,6 +15,9 @@ export interface ClaimAttachment {
   storagePath: string;
   uploadedAt: string;
 }
+
+// PROPOSED contract for agent assignment (C2-E7.2): not in the backend Swagger yet. Confirm with the backend.
+export interface Agent { id: string; name: string; email?: string; active?: boolean }
 
 export interface ClaimEvent {
   id: string; status: string | null; title: string; note: string | null; internal: boolean; createdAt: string;
@@ -37,6 +40,7 @@ export interface Claim {
   attachments: { id: string; name: string; sizeLabel: string; mimeType: string; url: string; isPhoto: boolean }[];
   events: ClaimEvent[];
   airline: { id: string; name: string; code: string } | null;
+  assignedTo?: Agent | null; // the real API already sends it (null so far); its filled shape is PROPOSED
   createdAt: string;
   updatedAt: string;
 }
@@ -99,6 +103,9 @@ export const claimsService = {
     const response = await fetchWithAuth(`${API_URL}/claims?${qs}`, { signal });
     if (!response.ok) await fail(response, 'Failed to fetch claims');
     const body = (await response.json()) as ListClaimsResponse<Claim>;
+    // A backend without this filter ignores it and answers with every claim: never show those as the agent's.
+    const { assignedTo } = params;
+    if (assignedTo && body.data.some((c) => !matchesAgent(c, assignedTo))) throw new AgentFilterError();
     return { ...body, data: body.data.map(normalize) };
   },
 
@@ -109,6 +116,15 @@ export const claimsService = {
       if (typeof count !== 'number') throw new Error('Unexpected claims response');
       return { status, count };
     })));
+  },
+
+  /** GET /claims/agents (ARTS only), inactive agents included. The response shape is not in the Swagger. */
+  async listAllAgents(): Promise<Agent[]> {
+    const response = await fetchWithAuth(`${API_URL}/claims/agents`);
+    if (!response.ok) await fail(response, 'Failed to fetch agents');
+    const { data } = await response.json();
+    if (!Array.isArray(data)) throw new Error('Unexpected agents response');
+    return data;
   },
 
   /** GET /claims/:id. Server-scoped: a claim of another airline comes back as 403/404, which we treat as "not found". */

@@ -243,6 +243,8 @@ export interface ClaimFilters {
   type?: ClaimType;
   status?: string;
   q?: string;
+  /** Agent id, or UNASSIGNED. ARTS only. */
+  agent?: string;
   /** Incident-date range, YYYY-MM-DD, inclusive. Sent to the API as dateFrom/dateTo. */
   from?: string;
   to?: string;
@@ -250,7 +252,7 @@ export interface ClaimFilters {
 
 /** Date range counts. `airlineApplied` is true only when the airline code resolved to an id. */
 export function hasClaimFilters(f: ClaimFilters, airlineApplied = false): boolean {
-  return !!(f.q || f.type || f.status || f.from || f.to || airlineApplied);
+  return !!(f.q || f.type || f.status || f.agent || f.from || f.to || airlineApplied);
 }
 
 /** Query params of GET /claims (backend Swagger). `type` uses the backend id (`majorLoss`). */
@@ -263,6 +265,34 @@ export interface ListClaimsParams {
   airlineId?: string;
   dateFrom?: string;
   dateTo?: string;
+  /** PROPOSED, not in the Swagger yet: agent id, or UNASSIGNED. */
+  assignedTo?: string;
+}
+
+/** Value of the agent filter for claims without an agent, in the URL and in the API. */
+export const UNASSIGNED = 'unassigned';
+
+/** The backend answered with claims outside the agent filter: it does not support the filter (yet). */
+export class AgentFilterError extends Error {
+  constructor() {
+    super('Filtering by agent is not available yet.');
+    this.name = 'AgentFilterError';
+  }
+}
+
+/** False when a claim does not belong to the agent filter. A claim that does not say its agent never matches. */
+export const matchesAgent = (claim: { assignedTo?: { id: string } | null }, assignedTo: string): boolean =>
+  assignedTo === UNASSIGNED ? claim.assignedTo === null : claim.assignedTo?.id === assignedTo;
+
+/** Agents as filter options, by name. Inactive ones stay (they may have claims); repeated names also show the email. */
+export function agentOptions(agents: { id: string; name: string; email?: string; active?: boolean }[]): { id: string; label: string }[] {
+  const names = agents.map((a) => a.name || a.email || a.id);
+  return agents
+    .map((a, i) => {
+      const repeated = names.filter((n) => n === names[i]).length > 1 && a.email && a.email !== names[i];
+      return { id: a.id, label: `${names[i]}${repeated ? ` (${a.email})` : ''}${a.active === false ? ' (inactive)' : ''}` };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Filters the counters follow. Not `status`: the counters are the breakdown by status. */
@@ -270,8 +300,8 @@ export type ClaimCountParams = Omit<ListClaimsParams, 'page' | 'pageSize' | 'sta
 
 /** List params -> counter params. */
 export function toCountParams(params: ListClaimsParams): ClaimCountParams {
-  const { type, q, airlineId, dateFrom, dateTo } = params;
-  return { type, q, airlineId, dateFrom, dateTo };
+  const { type, q, airlineId, dateFrom, dateTo, assignedTo } = params;
+  return { type, q, airlineId, dateFrom, dateTo, assignedTo };
 }
 
 /** Claims per status, known statuses included even with 0. Each item counts as 1, or as `count` if it is already a total. */
@@ -309,6 +339,9 @@ export function parseClaimFilters(sp: { get(name: string): string | null }): Cla
   const status = sp.get('status')?.trim() ?? '';
   if (CLAIM_STATUSES.some((s) => s.id === status)) filters.status = status;
 
+  const agent = sp.get('agent')?.trim() ?? '';
+  if (/^[\w-]{1,64}$/.test(agent)) filters.agent = agent;
+
   const q = normalizeClaimId(sp.get('q') ?? '');
   if (q) filters.q = q.slice(0, 100);
 
@@ -325,6 +358,7 @@ export function serializeClaimFilters(f: ClaimFilters): URLSearchParams {
   if (f.airline) sp.set('airline', f.airline);
   if (f.type) sp.set('type', f.type);
   if (f.status) sp.set('status', f.status);
+  if (f.agent) sp.set('agent', f.agent);
   if (f.q) sp.set('q', f.q);
   if (f.from) sp.set('from', f.from);
   if (f.to) sp.set('to', f.to);
@@ -340,6 +374,7 @@ export function toApiParams(f: ClaimFilters, airlines: { id: string; code: strin
   if (f.q) params.q = f.q;
   if (f.from) params.dateFrom = f.from;
   if (f.to) params.dateTo = f.to;
+  if (f.agent) params.assignedTo = f.agent;
   const airlineId = f.airline ? airlines.find((a) => a.code.toLowerCase() === f.airline!.toLowerCase())?.id : undefined;
   if (airlineId) params.airlineId = airlineId;
   return params;

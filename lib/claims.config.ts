@@ -203,6 +203,7 @@ export const CLAIM_LIST_COLUMNS = [
   { key: 'lossDate', label: 'Date of incident', kind: 'lossDate' },
   { key: 'reporterName', label: 'Reporter', kind: 'text' },
   { key: 'status', label: 'Status', kind: 'status' },
+  { key: 'assignedTo', label: 'Assigned to', kind: 'agent' }, // ARTS only
   { key: 'createdAt', label: 'Created', kind: 'date' },
 ] as const;
 
