@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 
 const updateStatus = vi.fn();
 const getById = vi.fn();
+const getMessages = vi.fn();
 const listAgents = vi.fn();
 const session = vi.hoisted(() => ({ role: 'SUPER_ADMIN', airlineId: 'al1' }));
 
@@ -12,7 +13,7 @@ vi.mock('@/lib/auth', () => ({ authService: { getUser: () => session }, fetchWit
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 vi.mock('@/lib/claims', async () => {
   const actual = await vi.importActual<typeof import('@/lib/claims')>('@/lib/claims');
-  return { ...actual, claimsService: { getById, updateStatus, listAgents, assignAgent: vi.fn(), getAttachmentUrl: vi.fn(), listMessages: () => Promise.resolve([]) } };
+  return { ...actual, claimsService: { getById, getMessages, updateStatus, listAgents, assignAgent: vi.fn(), getAttachmentUrl: vi.fn(), listMessages: () => Promise.resolve([]) } };
 });
 
 const { StatusConflictError } = await import('@/lib/claims');
@@ -33,8 +34,31 @@ const choose = (value: string) => fireEvent.change(screen.getByLabelText('Status
 const noteBox = () => screen.getByLabelText(/Internal note/) as HTMLTextAreaElement;
 const confirmBtn = () => screen.getByRole('button', { name: /Confirm change|Updating/ });
 
-beforeEach(() => { updateStatus.mockReset(); getById.mockReset(); listAgents.mockReset().mockResolvedValue([]); session.role = 'SUPER_ADMIN'; });
+beforeEach(() => { session.role = 'SUPER_ADMIN'; listAgents.mockReset().mockResolvedValue([]); updateStatus.mockReset(); getById.mockReset(); getMessages.mockReset().mockResolvedValue([]); });
 afterEach(cleanup);
+
+describe('claim conversation', () => {
+  it('ARTS sees it, requested with the claim UUID', async () => {
+    await open();
+    expect(await screen.findByText('No messages yet')).toBeTruthy();
+    expect(getMessages).toHaveBeenCalledExactlyOnceWith('uuid-1');
+  });
+
+  it.each(['ADMIN', 'VIEWER'])('%s (airline) does not see it and the messages are not requested', async (r) => {
+    session.role = r;
+    await open();
+    expect(screen.queryByText('Conversation')).toBeNull();
+    expect(getMessages).not.toHaveBeenCalled();
+  });
+
+  it('a messages error does not block the claim', async () => {
+    getMessages.mockRejectedValue(new Error('500'));
+    await open();
+    expect(await screen.findByText(/couldn't load the conversation/)).toBeTruthy();
+    expect(screen.getByLabelText('Status')).toBeTruthy();
+    expect(screen.getByText('History')).toBeTruthy();
+  });
+});
 
 describe('claim status change', () => {
   it('only the allowed transitions are offered', async () => {

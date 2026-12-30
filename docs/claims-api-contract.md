@@ -41,6 +41,12 @@ Body: `{ "status": "<ClaimStatus>", "expectedStatus": "<ClaimStatus>", "note": s
 - `note` is optional (max 2000 chars; with no note the body sends `note: null`) and always an **internal note**, saved with the status in the same request. Airline users must not receive it in `GET /claims` or `GET /claims/:id` (not only hidden in the UI); the real backend returns it to ARTS as `events[].internalNote.body`. The new `status` stays visible to airline users.
 - A stale `expectedStatus` returns 409 with `currentStatus`. Other errors: non-2xx with `{ error }` (or `{ message }`).
 
+### `GET /claims/:id/messages` — from the backend Swagger
+Query: `limit` (default 20, max 50) and `before` (the previous `nextCursor`). Newest first. Marks the conversation as read for the caller.
+Returns `{ success, data: ClaimMessage[], count, hasMore, nextCursor }` with `{ id, direction: "inbound" | "outbound", status, senderEmail, body, createdAt }`. The portal reads every page and shows it to ARTS only.
+- `inbound` is the ARTS agent's reply; `outbound` is an email from the airline.
+- `status`: `"sending" | "sent" | "delivered" | "failed"`. Email replies arrive as `delivered`. The portal shows nothing for any other value.
+
 > Note: the rest of this document predates the real Swagger (e.g. claim number `ARTS-YYYY-NNNNNN`, `majorLoss`, `form` shape). Treat `/api-docs` as the source of truth.
 
 ### `GET /claims/agents?active=true` — confirmed (backend Swagger)

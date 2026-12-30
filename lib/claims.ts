@@ -2,7 +2,7 @@
 import { fetchWithAuth } from './auth';
 import { supabase } from './supabase';
 import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, MESSAGE_MAX_ATTEMPTS, type ClaimType } from './claims.config';
-import { safeStorageFileName, type ListClaimsParams, type ListClaimsResponse, type MessageStatus, type StatusUpdateBody } from './claims.logic';
+import { MESSAGE_STATUSES, safeStorageFileName, type ListClaimsParams, type ListClaimsResponse, type MessageStatus, type StatusUpdateBody } from './claims.logic';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -47,6 +47,18 @@ export interface Claim {
   assignedTo?: Agent | null; // confirmed (backend Swagger): ARTS only
   createdAt: string;
   updatedAt: string;
+}
+
+/** Message of the ARTS conversation (GET /claims/:id/messages). */
+export interface ConversationMessage {
+  id: string;
+  /** `inbound` = ARTS agent reply. `outbound` = email from the airline (backend Swagger). */
+  direction: string;
+  senderEmail: string | null;
+  body: string;
+  createdAt: string;
+  /** null = missing or unknown, the UI shows nothing. */
+  status: MessageStatus | null;
 }
 
 /** PATCH status answered 409: another user changed the claim first. `currentStatus` is the real one (null if the body had none). */
@@ -177,6 +189,12 @@ const normalize = (c: Claim): Claim => ({
   assignedTo: c.assignedTo && named(c.assignedTo),
 });
 
+/** Oldest first; same instant -> by id, so the order never jumps between refreshes. */
+const sortMessages = (messages: ConversationMessage[]) =>
+  [...messages].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
+
+const MESSAGES_PAGE_SIZE = 50; // the backend maximum
+
 export const claimsService = {
   /**
    * GET /claims (backend Swagger): server-side filters + paging. Airline users only get their airline;
@@ -197,6 +215,40 @@ export const claimsService = {
     if (response.status === 404 || response.status === 403) return null;
     if (!response.ok) await fail(response, 'Failed to fetch claim');
     return normalize((await response.json()).data);
+  },
+
+  /**
+   * GET /claims/:id/messages: the whole conversation, oldest first. The backend pages it newest first, so every page is
+   * read. A page that cannot be read fails the whole load: half a conversation must not look complete.
+   * The backend marks the conversation as read for the current user.
+   */
+  async getMessages(id: string): Promise<ConversationMessage[]> {
+    const messages = new Map<string, ConversationMessage>(); // by id: a message is never shown twice
+    const cursors = new Set<string>();
+    let before: string | null = null;
+    do {
+      const qs = new URLSearchParams({ limit: String(MESSAGES_PAGE_SIZE) });
+      if (before) qs.set('before', before);
+      const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/messages?${qs}`);
+      if (!response.ok) await fail(response, 'Failed to fetch messages');
+      const { data, hasMore, nextCursor } = await response.json();
+      if (!Array.isArray(data)) throw new Error('Unexpected messages response');
+      for (const m of data) {
+        messages.set(m.id, {
+          id: m.id,
+          direction: m.direction,
+          senderEmail: m.senderEmail ?? null,
+          body: m.body ?? '',
+          createdAt: m.createdAt,
+          status: MESSAGE_STATUSES.find((s) => s === m.status) ?? null,
+        });
+      }
+      // A missing or repeated cursor would lose messages or loop forever.
+      if (hasMore && (!nextCursor || cursors.has(nextCursor))) throw new Error('Unexpected messages response');
+      before = hasMore ? nextCursor : null;
+      if (before) cursors.add(before);
+    } while (before);
+    return sortMessages([...messages.values()]);
   },
 
   /**
