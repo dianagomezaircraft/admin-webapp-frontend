@@ -41,7 +41,7 @@ export interface Claim {
   updatedAt: string;
 }
 
-/** Delivery states agreed with the backend (KAN-72). */
+/** Delivery states of a message (backend Swagger: ClaimMessageStatus). */
 export const MESSAGE_STATUSES = ['sending', 'sent', 'delivered', 'failed'] as const;
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
 
@@ -52,7 +52,7 @@ export interface ClaimMessage {
   senderEmail: string | null;
   body: string;
   createdAt: string;
-  /** Agreed with the backend, not in its Swagger yet (KAN-72). null = missing or unknown, the UI shows nothing. */
+  /** null = missing or unknown, the UI shows nothing. */
   status: MessageStatus | null;
 }
 
