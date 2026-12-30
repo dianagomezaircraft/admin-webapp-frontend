@@ -249,3 +249,11 @@ export const CLAIM_DETAIL_FIELDS: { key: string; label: string }[] = [
 // Visual-only for now: the wizard does NOT send anything (no API call, no Storage upload).
 // PENDING ARTS: set to true only once the create endpoint and attachment storage are agreed.
 export const CLAIMS_SUBMIT_ENABLED = false;
+
+// PENDING ARTS: provisional maximum length of a claim message.
+export const MESSAGE_MAX_LENGTH = 2000;
+
+// PENDING ARTS: provisional maximum of delivery attempts per message (the server enforces the real one).
+export const MESSAGE_MAX_ATTEMPTS = 3;
+// How often the message list is re-read while a message is still waiting for its delivery result.
+export const MESSAGE_POLL_MS = 10_000;

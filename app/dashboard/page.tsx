@@ -25,9 +25,17 @@ const formatLastLogin = (lastLogin: string | null): string => {
   return loginDate.toLocaleDateString();
 };
 
+// Airline users are not allowed to read everything: a forbidden block is hidden (null) instead of breaking the page.
+// The services only expose the server message, so the permission error is recognised by its text.
+const ifPermitted = <T,>(request: Promise<T>): Promise<T | null> =>
+  request.catch((err: unknown) => {
+    if (err instanceof Error && /permission|forbidden/i.test(err.message)) return null;
+    throw err;
+  });
+
 export default function DashboardPage() {
-  const [airlines, setAirlines] = useState<Airline[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
+  const [airlines, setAirlines] = useState<Airline[] | null>([]);
+  const [users, setUsers] = useState<User[] | null>([]);
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -43,14 +51,14 @@ export default function DashboardPage() {
       
       // Load all data in parallel
       const [airlinesData, usersData, chaptersData] = await Promise.all([
-        airlinesService.getAll(),
-        usersService.getAll(),
-        chaptersService.getAll(),
+        ifPermitted(airlinesService.getAll()),
+        ifPermitted(usersService.getAll()),
+        ifPermitted(chaptersService.getAll()),
       ]);
       
       setAirlines(airlinesData);
       setUsers(usersData);
-      setChapters(chaptersData);
+      setChapters(chaptersData ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load data');
       console.error('Error loading data:', err);
@@ -59,9 +67,10 @@ export default function DashboardPage() {
     }
   };
 
+  const airlineList = airlines ?? [];
   const quickActions = [
-  { label: 'Add Airline', icon: Plane, href: '/dashboard/airlines/new' },
-  { label: 'Add User', icon: Users, href: '/dashboard/users/new' },
+  ...(airlines ? [{ label: 'Add Airline', icon: Plane, href: '/dashboard/airlines/new' }] : []),
+  ...(users ? [{ label: 'Add User', icon: Users, href: '/dashboard/users/new' }] : []),
   { label: 'New Manual', icon: BookOpen, href: '/dashboard/manuals/new' },
   ];
   
@@ -69,31 +78,34 @@ export default function DashboardPage() {
   const stats = [
     {
       name: 'Total Airlines',
-      value: airlines.length.toString(),
-      change: `${airlines.filter(a => a.active).length} active`,
+      show: !!airlines,
+      value: airlineList.length.toString(),
+      change: `${airlineList.filter(a => a.active).length} active`,
       icon: Plane,
       color: 'text-blue-600',
       bgColor: 'bg-blue-100',
     },
     {
       name: 'Active Users',
-      value: users.length.toString(),
-      change: `${airlines.reduce((sum, a) => sum + (a._count?.users || 0), 0)} total`,
+      show: !!users && !!airlines,
+      value: (users?.length ?? 0).toString(),
+      change: `${airlineList.reduce((sum, a) => sum + (a._count?.users || 0), 0)} total`,
       icon: Users,
       color: 'text-green-600',
       bgColor: 'bg-green-100',
     },
     {
       name: 'Manual Chapters',
-      value: airlines.reduce((sum, a) => sum + (a._count?.manualChapters || 0), 0).toString(),
-      change: `Across ${airlines.length} airlines`,
+      show: !!airlines,
+      value: airlineList.reduce((sum, a) => sum + (a._count?.manualChapters || 0), 0).toString(),
+      change: `Across ${airlineList.length} airlines`,
       icon: BookOpen,
       color: 'text-purple-600',
       bgColor: 'bg-purple-100',
     },
-  ];
+  ].filter((s) => s.show);
 
-const sortedUsers = [...users].sort((a, b) => {
+const sortedUsers = [...(users ?? [])].sort((a, b) => {
   if (!a.lastLogin) return 1;   // sin login van al final
   if (!b.lastLogin) return -1;
   return new Date(b.lastLogin).getTime() - new Date(a.lastLogin).getTime();
@@ -151,7 +163,7 @@ const sortedUsers = [...users].sort((a, b) => {
       {/* Recent Activity & Quick Actions */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Recent Airlines */}
-        <Card>
+        {airlines && <Card>
           <CardHeader>
             <CardTitle>Recent Airlines</CardTitle>
           </CardHeader>
@@ -186,7 +198,7 @@ const sortedUsers = [...users].sort((a, b) => {
               )}
             </div>
           </CardContent>
-        </Card>
+        </Card>}
 
         {/* Quick Actions */}
         <Card>
@@ -210,7 +222,7 @@ const sortedUsers = [...users].sort((a, b) => {
         </Card>
       </div>
      {/* User Access Log */}
-      <Card>
+      {users && <Card>
         <CardHeader>
           <CardTitle>
             User Access Log
@@ -295,7 +307,7 @@ const sortedUsers = [...users].sort((a, b) => {
             </table>
           )}
         </div>
-      </Card>
+      </Card>}
     </div>
   );
 }
