@@ -51,7 +51,8 @@ ARTS only; airline users receive 403. `active=true` omits inactive agents.
 ARTS only. Body: `{ "agentId": "<uuid>", "expectedAgentId": "<uuid>" | null }`. `expectedAgentId` is `assignedTo.id` as last read (`null` if unassigned).
 - Does not change the claim status. Creates the history event `Agent assigned` with `createdByUser` and `assignedAgent: { id, name }`.
 - Assigning the same agent again creates no second event.
-- 200: the Swagger only says "Claim with assignedTo"; **the exact body is not documented** (the portal reads `data.assignedTo`, falls back to the chosen agent, and re-reads the claim).
+- 200 (not in the Swagger; seen against the real server on 2026-12-30): `{ success: true, message, data: Claim }` with `data.assignedTo: { id, name, email }`.
+- Repeating the body with a stale `expectedAgentId` (retry after a lost response) returns **409** even though `currentAgent` is the requested agent. No second event is created. The portal treats that case as success.
 
 | Response | Meaning | Portal |
 |---|---|---|
@@ -59,7 +60,7 @@ ARTS only. Body: `{ "agentId": "<uuid>", "expectedAgentId": "<uuid>" | null }`. 
 | 404 | Claim not found | Generic "couldn't assign" |
 | 422 `code: AGENT_INACTIVE` | Agent is inactive | Says so, reloads the agent list |
 | 422 `code: AGENT_NOT_FOUND` | Unknown agent | Says so, reloads the agent list |
-| 409 with `currentAgent` | Another user changed the agent first | Shows `currentAgent`, re-reads the claim |
+| 409 with `currentAgent` (other than the requested one) | Another user changed the agent first | Shows `currentAgent`, re-reads the claim |
 
 Airline claim responses omit `assignedTo` and the assignment event.
 

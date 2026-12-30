@@ -231,9 +231,9 @@ export const claimsService = {
   },
 
   /**
-   * PATCH /claims/:id/agent { agentId, expectedAgentId } (ARTS only): confirmed (backend Swagger). A repeat of the same
-   * agent creates no second history event, so a retry sends the same body. Returns the saved agent, or null if absent
-   * (the Swagger only says "Claim with assignedTo").
+   * PATCH /claims/:id/agent { agentId, expectedAgentId } (ARTS only): confirmed (backend Swagger). A retry sends the same body: if the
+   * first try was saved, `expectedAgentId` is stale and the server answers 409 naming that same agent, which is success. Returns the saved agent, or null if absent
+   * (200 is `{ success, message, data: Claim }`, seen on the real server).
    */
   async assignAgent(id: string, body: { agentId: string; expectedAgentId: string | null }): Promise<Agent | null> {
     const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/agent`, {
@@ -243,7 +243,11 @@ export const claimsService = {
     const json = await response.json().catch(() => null);
     if (response.ok) return json?.data?.assignedTo ? named(json.data.assignedTo) : null;
     if (response.status === 403) throw new AssignError('forbidden');
-    if (response.status === 409) throw new AssignError('conflict', json?.currentAgent ? named(json.currentAgent) : null);
+    if (response.status === 409) {
+      const current = json?.currentAgent ? named(json.currentAgent) : null;
+      if (current?.id === body.agentId) return current;
+      throw new AssignError('conflict', current);
+    }
     if (response.status === 422 && json?.code === 'AGENT_INACTIVE') throw new AssignError('inactive');
     if (response.status === 422 && json?.code === 'AGENT_NOT_FOUND') throw new AssignError('notFound');
     throw new AssignError('unknown');

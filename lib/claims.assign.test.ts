@@ -40,6 +40,11 @@ describe('assignAgent', () => {
     expect(options).toEqual({ method: 'PATCH', body: JSON.stringify(body) });
   });
 
+  it('a 409 whose currentAgent is the requested one is a success (retry after a lost response)', async () => {
+    fetchWithAuth.mockResolvedValue(res(409, { currentAgent: { id: 'a1', name: 'Carlos Mendoza' } }));
+    expect(await claimsService.assignAgent('uuid-1', body)).toEqual({ id: 'a1', name: 'Carlos Mendoza' });
+  });
+
   it.each([
     [403, {}, 'forbidden'],
     [404, {}, 'unknown'], // claim not found
