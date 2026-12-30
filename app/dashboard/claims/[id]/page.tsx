@@ -13,9 +13,11 @@ import { ClaimHistory } from '@/components/claims/ClaimHistory';
 import { ClaimConversation } from '@/components/claims/ClaimConversation';
 import { claimsService, StatusConflictError, type Claim } from '@/lib/claims';
 import { authService } from '@/lib/auth';
-import { allowedTransitions, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, canViewAllClaims, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
+import { allowedTransitions, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, canSendClaimMessage, canViewAllClaims, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
 import { CLAIM_DETAIL_FIELDS, CLAIM_TYPES } from '@/lib/claims.config';
 import { ClaimAttachments } from '@/components/claims/ClaimAttachments';
+import { ClaimAssignee } from '@/components/claims/ClaimAssignee';
+import { ClaimMessageComposer } from '@/components/claims/ClaimMessageComposer';
 
 const SHOWN_ELSEWHERE = ['time', 'date', 'airline', 'type'];
 
@@ -239,6 +241,17 @@ export default function ClaimDetailPage() {
             </select>
           </div>
         )}
+        {canChangeClaimStatus(user) && (
+          <ClaimAssignee
+            claimId={claim.id}
+            agent={claim.assignedTo ?? null}
+            onAssigned={(assignedTo) => setClaim((c) => (c ? { ...c, assignedTo } : c))}
+            reload={async () => {
+              const fresh = await claimsService.getById(id);
+              if (fresh) setClaim(fresh);
+            }}
+          />
+        )}
         {conflictNotice && (
           <div role="alert" className="mt-3 flex items-start space-x-2 bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded text-sm">
             <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
@@ -273,6 +286,8 @@ export default function ClaimDetailPage() {
 
       {/* ARTS only: airline users neither see it nor request the messages. */}
       {canViewAllClaims(user) && <ClaimConversation claimId={claim.id} load={claimsService.getMessages} />}
+
+      {canSendClaimMessage(user?.role) && <ClaimMessageComposer key={claim.id} claimId={claim.id} />}
 
       <ClaimHistory events={events} />
 

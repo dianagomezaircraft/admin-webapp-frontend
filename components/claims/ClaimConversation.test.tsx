@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { ClaimMessage } from '@/lib/claims';
+import type { ConversationMessage } from '@/lib/claims';
 import { ClaimConversation } from './ClaimConversation';
 
-const msg = (id: string, over: Partial<ClaimMessage> = {}): ClaimMessage => ({
+const msg = (id: string, over: Partial<ConversationMessage> = {}): ConversationMessage => ({
   id, direction: 'outbound', senderEmail: 'emma@airline.test', body: `text ${id}`, createdAt: '2026-12-27T14:10:00Z', status: null, ...over,
 });
 const items = () => screen.getAllByRole('listitem');

@@ -5,14 +5,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 const updateStatus = vi.fn();
 const getById = vi.fn();
 const getMessages = vi.fn();
-let role = 'SUPER_ADMIN';
+const listAgents = vi.fn();
+const session = vi.hoisted(() => ({ role: 'SUPER_ADMIN', airlineId: 'al1' }));
 
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: 'ARTS-2026-000001' }), notFound: () => { throw new Error('notFound'); } }));
-vi.mock('@/lib/auth', () => ({ authService: { getUser: () => ({ role }) }, fetchWithAuth: vi.fn() }));
+vi.mock('@/lib/auth', () => ({ authService: { getUser: () => session }, fetchWithAuth: vi.fn() }));
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 vi.mock('@/lib/claims', async () => {
   const actual = await vi.importActual<typeof import('@/lib/claims')>('@/lib/claims');
-  return { ...actual, claimsService: { getById, getMessages, updateStatus, getAttachmentUrl: vi.fn() } };
+  return { ...actual, claimsService: { getById, getMessages, updateStatus, listAgents, assignAgent: vi.fn(), getAttachmentUrl: vi.fn(), listMessages: () => Promise.resolve([]) } };
 });
 
 const { StatusConflictError } = await import('@/lib/claims');
@@ -33,7 +34,7 @@ const choose = (value: string) => fireEvent.change(screen.getByLabelText('Status
 const noteBox = () => screen.getByLabelText(/Internal note/) as HTMLTextAreaElement;
 const confirmBtn = () => screen.getByRole('button', { name: /Confirm change|Updating/ });
 
-beforeEach(() => { role = 'SUPER_ADMIN'; updateStatus.mockReset(); getById.mockReset(); getMessages.mockReset().mockResolvedValue([]); });
+beforeEach(() => { session.role = 'SUPER_ADMIN'; listAgents.mockReset().mockResolvedValue([]); updateStatus.mockReset(); getById.mockReset(); getMessages.mockReset().mockResolvedValue([]); });
 afterEach(cleanup);
 
 describe('claim conversation', () => {
@@ -44,7 +45,7 @@ describe('claim conversation', () => {
   });
 
   it.each(['ADMIN', 'VIEWER'])('%s (airline) does not see it and the messages are not requested', async (r) => {
-    role = r;
+    session.role = r;
     await open();
     expect(screen.queryByText('Conversation')).toBeNull();
     expect(getMessages).not.toHaveBeenCalled();
@@ -190,5 +191,35 @@ describe('claim status change', () => {
     fireEvent.click(confirmBtn());
     await screen.findByRole('alert');
     expect(noteBox().value).toBe('Keep me');
+  });
+});
+
+describe('claim agent assignment by role', () => {
+  const assigned = {
+    ...claim('open'),
+    airline: { id: 'al1', name: 'Test Air', code: 'TA' },
+    assignedTo: { id: 'a1', name: 'Carlos Mendoza' },
+    events: [{ id: 'e1', status: null, title: 'Agent assigned', note: null, internal: false, createdAt: '2026-12-02T10:00:00Z',
+      actor: { firstName: 'Ana', lastName: 'Arts' }, assignedAgent: { id: 'a1', name: 'Carlos Mendoza' } }],
+  };
+  const show = async (role: string) => {
+    session.role = role;
+    getById.mockResolvedValue(assigned);
+    render(<ClaimDetailPage />);
+    await screen.findByRole('heading', { name: 'ARTS-2026-000001' });
+  };
+
+  it('ARTS sees the selector, the assigned agent and who assigned it in the history', async () => {
+    await show('SUPER_ADMIN');
+    expect(screen.getByLabelText('Assign agent')).toBeTruthy();
+    expect(screen.getByText('Assigned to Carlos Mendoza')).toBeTruthy();
+    expect(screen.getByText('By Ana Arts')).toBeTruthy();
+  });
+
+  it('an airline user gets no selector, no agent and no agents request', async () => {
+    await show('ADMIN');
+    expect(screen.queryByLabelText('Assign agent')).toBeNull();
+    expect(screen.queryByText(/Carlos Mendoza/)).toBeNull();
+    expect(listAgents).not.toHaveBeenCalled();
   });
 });

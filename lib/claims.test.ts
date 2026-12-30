@@ -4,7 +4,7 @@ const fetchWithAuth = vi.fn();
 vi.mock('./auth', () => ({ fetchWithAuth }));
 vi.mock('./supabase', () => ({ supabase: {} }));
 
-const { claimsService, StatusConflictError } = await import('./claims');
+const { claimsService, MessageError, StatusConflictError } = await import('./claims');
 
 afterEach(() => fetchWithAuth.mockReset());
 
@@ -201,5 +201,115 @@ describe('claimsService.getMessages', () => {
     await expect(claimsService.getMessages('abc')).rejects.toThrow('Boom');
     ok(undefined);
     await expect(claimsService.getMessages('abc')).rejects.toThrow('Unexpected messages response');
+  });
+});
+
+// Claim messages (C2-E3.1). POST and retry are PROPOSED (not in the backend Swagger); GET exists.
+describe('claim messages', () => {
+  const res = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+  const sent = { id: 'm1', body: 'Hello', status: 'sent', attempts: 1, maxAttempts: 3, createdAt: '2026-12-29T10:00:00Z' };
+  const failure = (p: Promise<unknown>) => p.then(() => { throw new Error('should have failed'); }, (e) => e);
+
+  it('POSTs the body with the Idempotency-Key header', async () => {
+    fetchWithAuth.mockResolvedValue(res(201, { success: true, data: sent }));
+    expect(await claimsService.sendMessage('uuid-1', 'Hello', 'key-1')).toEqual(sent);
+    const [url, opts] = fetchWithAuth.mock.calls[0];
+    expect(url).toMatch(/\/claims\/uuid-1\/messages$/);
+    expect(opts).toEqual({ method: 'POST', headers: { 'Idempotency-Key': 'key-1' }, body: JSON.stringify({ body: 'Hello' }) });
+  });
+
+  it.each([
+    [403, {}, 'forbidden'],
+    [404, {}, 'forbidden'],
+    [400, {}, 'validation'],
+    [422, {}, 'validation'],
+    [500, {}, 'unknown'],
+    [502, {}, 'unknown'], // a gateway error without a saved message
+    [200, { success: true }, 'unknown'],
+  ])('%i %o -> %s', async (status, payload, code) => {
+    fetchWithAuth.mockResolvedValue(res(status, payload));
+    const err = await failure(claimsService.sendMessage('uuid-1', 'Hello', 'key-1'));
+    expect(err).toBeInstanceOf(MessageError);
+    expect(err.code).toBe(code);
+  });
+
+  it.each([502, 200])('email failure (%i) keeps the id of the saved message', async (status) => {
+    fetchWithAuth.mockResolvedValue(res(status, { data: { id: 'm9', status: 'failed' } }));
+    const err = await failure(claimsService.sendMessage('uuid-1', 'Hello', 'key-1'));
+    expect(err.code).toBe('emailFailed');
+    expect(err.messageId).toBe('m9');
+  });
+
+  it('a request that never gets an answer is a network error', async () => {
+    fetchWithAuth.mockRejectedValue(new TypeError('Failed to fetch'));
+    expect((await failure(claimsService.sendMessage('uuid-1', 'Hello', 'key-1'))).code).toBe('network');
+  });
+
+  it('retry POSTs to the message retry path', async () => {
+    fetchWithAuth.mockResolvedValue(res(200, { data: sent }));
+    expect(await claimsService.retryMessage('uuid-1', 'm1')).toEqual(sent);
+    const [url, opts] = fetchWithAuth.mock.calls[0];
+    expect(url).toMatch(/\/claims\/uuid-1\/messages\/m1\/retry$/);
+    expect(opts.method).toBe('POST');
+  });
+
+  it('fills attempts and maxAttempts when missing and keeps the server canRetry', async () => {
+    fetchWithAuth.mockResolvedValue(res(200, { data: [
+      { id: 'm1', body: 'a', status: 'failed', createdAt: 'x' },
+      { id: 'm2', body: 'b', status: 'failed', createdAt: 'x', attempts: 2, maxAttempts: 5, canRetry: false, failureReason: 'Mailbox full' },
+    ] }));
+    const [bare, full] = await claimsService.listMessages('uuid-1');
+    expect([bare.attempts, bare.maxAttempts, bare.canRetry]).toEqual([1, 3, undefined]);
+    expect([full.attempts, full.maxAttempts, full.canRetry, full.failureReason]).toEqual([2, 5, false, 'Mailbox full']);
+  });
+
+  it('retry 409 -> notRetryable with the current message', async () => {
+    fetchWithAuth.mockResolvedValue(res(409, { error: 'Already delivered', data: { ...sent, status: 'delivered' } }));
+    const err = await failure(claimsService.retryMessage('uuid-1', 'm1'));
+    expect(err).toBeInstanceOf(MessageError);
+    expect(err.code).toBe('notRetryable');
+    expect(err.current).toEqual({ ...sent, status: 'delivered' });
+  });
+
+  it.each([403, 404])('retry %i -> forbidden', async (status) => {
+    fetchWithAuth.mockResolvedValue(res(status, {}));
+    expect((await failure(claimsService.retryMessage('uuid-1', 'm1'))).code).toBe('forbidden');
+  });
+
+  it('lists the messages of the claim', async () => {
+    fetchWithAuth.mockResolvedValue(res(200, { success: true, data: [sent] }));
+    expect(await claimsService.listMessages('uuid-1')).toEqual([sent]);
+    expect(fetchWithAuth.mock.calls[0][0]).toMatch(/\/claims\/uuid-1\/messages$/);
+  });
+
+  it('an unexpected list shape fails instead of looking empty', async () => {
+    fetchWithAuth.mockResolvedValue(res(200, { data: { items: [] } }));
+    expect((await failure(claimsService.listMessages('uuid-1'))).code).toBe('unknown');
+  });
+});
+
+// Airline users get `visibleStatus` only: `status` is "Returned to ARTS only" (backend Swagger).
+describe('claims without internal status (airline users)', () => {
+  const res = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+  const claim = (code?: string) => ({
+    id: 'u1', type: 'incident',
+    ...(code && { visibleStatus: { code, label: 'x' } }),
+  });
+
+  it.each([
+    ['received', 'open'],
+    ['in_review', 'inReview'],
+    ['awaiting_you', 'awaitingYou'],
+    ['settled', 'settled'],
+    [undefined, 'unknown'],
+  ])('visibleStatus %s -> %s', async (code, status) => {
+    fetchWithAuth.mockResolvedValue(res({ data: claim(code) }));
+    const got = await claimsService.getById('u1');
+    expect(got?.status).toBe(status);
+  });
+
+  it('the list is mapped too', async () => {
+    fetchWithAuth.mockResolvedValue(res({ data: [claim('received')], count: 1, page: 1, pageSize: 20, totalPages: 1 }));
+    expect((await claimsService.list({ page: 1, pageSize: 20 })).data[0].status).toBe('open');
   });
 });

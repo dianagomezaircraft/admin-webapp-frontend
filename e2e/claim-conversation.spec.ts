@@ -47,11 +47,15 @@ async function mockApi(page: Page, role: string) {
   return { messages, requested };
 }
 
-async function openClaim(page: Page) {
+async function signIn(page: Page) {
   await page.goto(`/dashboard/claims/${NUMBER}`);
   await page.locator('input[name="email"]').fill('u@test.test');
   await page.locator('input[name="password"]').fill('secret');
   await page.getByRole('button', { name: 'Sign in' }).click();
+}
+
+async function openClaim(page: Page) {
+  await signIn(page);
   await expect(page.getByRole('heading', { name: NUMBER })).toBeVisible();
 }
 
@@ -89,8 +93,8 @@ test('a conversation longer than one page is shown whole, and a failed message s
 
 test('an airline user does not see the conversation nor request it', async ({ page }) => {
   const { requested } = await mockApi(page, 'ADMIN');
-  await openClaim(page);
-  await expect(page.getByRole('heading', { name: 'History' })).toBeVisible();
+  await signIn(page);
+  await expect(page).toHaveURL(/\/dashboard$/); // Claims is ARTS only (KAN-18)
   await expect(page.getByText('Conversation')).toHaveCount(0);
   expect(requested.filter((p) => p.endsWith('/messages'))).toEqual([]);
 });

@@ -9,6 +9,7 @@ import {
   CLAIM_SCHEMAS,
   CLAIM_TYPE_ABBR,
   CLAIM_TYPES,
+  MESSAGE_MAX_ATTEMPTS, MESSAGE_MAX_LENGTH,
   type ClaimType,
   type FieldDef,
 } from './claims.config';
@@ -153,8 +154,9 @@ export const canChangeClaimStatus = canViewAllClaims;
  * Internal events are for ARTS only. The backend must already strip them for airline users;
  * this is a second guard so the UI never renders one even if the API sent it.
  */
-export const visibleEvents = <E extends { internal: boolean }>(events: E[], user: ClaimUser): E[] =>
-  canViewAllClaims(user) ? events : events.filter((e) => !e.internal);
+// Assignment events are hidden from airline users too (pending ARTS confirmation).
+export const visibleEvents = <E extends { internal: boolean; assignedAgent?: unknown }>(events: E[], user: ClaimUser): E[] =>
+  canViewAllClaims(user) ? events : events.filter((e) => !e.internal && !e.assignedAgent);
 
 /** Agreed with backend: `ClaimStatusUpdate.note` maxLength. */
 export const INTERNAL_NOTE_MAX = 2000;
@@ -361,3 +363,33 @@ export function claimFormRows(
     .map((f) => ({ label: f.label, value: displayValue(form[f.key]) }))
     .filter((r): r is { label: string; value: string | boolean } => r.value !== null);
 }
+
+export function buildMessagePayload(text: string): { ok: true; body: string } | { ok: false; error: string } {
+  const body = text.trim();
+  if (!body) return { ok: false, error: 'Write a message first.' };
+  if (body.length > MESSAGE_MAX_LENGTH) return { ok: false, error: `Message must be ${MESSAGE_MAX_LENGTH} characters or fewer` };
+  return { ok: true, body };
+}
+
+/** PENDING ARTS: assumed that airline users write and ARTS (view-all roles) does not. */
+export const canSendClaimMessage = (role: string | undefined) => !!role && !CLAIMS_VIEW_ALL_ROLES.includes(role);
+
+// PROPOSED (C2-E3.2): delivery statuses of an outbound message; the backend does not send them yet.
+export const MESSAGE_STATUSES = ['sending', 'sent', 'delivered', 'failed'] as const;
+export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
+
+const MESSAGE_STATUS_INFO: Record<MessageStatus, { label: string; variant: 'gray' | 'blue' | 'green' | 'red' }> = {
+  sending: { label: 'Sending', variant: 'gray' },
+  sent: { label: 'Sent', variant: 'blue' },
+  delivered: { label: 'Delivered', variant: 'green' },
+  failed: { label: 'Failed', variant: 'red' },
+};
+export const messageStatusInfo = (status: string) =>
+  MESSAGE_STATUS_INFO[status as MessageStatus] ?? { label: humanizeKey(status), variant: 'gray' as const };
+
+/** Mirror of the server rule, used only when it sends no `canRetry`. The server decides. */
+export const canRetryMessage = ({ status, attempts = 1, maxAttempts = MESSAGE_MAX_ATTEMPTS }: { status?: string; attempts?: number; maxAttempts?: number }) =>
+  status === 'failed' && attempts < maxAttempts;
+
+export const hasPendingMessages = (messages: { status?: string }[]) =>
+  messages.some((m) => m.status === 'sending' || m.status === 'sent');

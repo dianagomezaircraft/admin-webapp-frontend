@@ -5,7 +5,8 @@ import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import type { ClaimMessage, MessageStatus } from '@/lib/claims';
+import type { ConversationMessage } from '@/lib/claims';
+import type { MessageStatus } from '@/lib/claims.logic';
 
 const AUTHOR: Record<string, string> = { inbound: 'ARTS agent', outbound: 'User' };
 const STATUS: Record<MessageStatus, { label: string; variant: 'gray' | 'blue' | 'green' | 'red' }> = {
@@ -21,8 +22,8 @@ const when = (iso: string) =>
  * Read-only conversation of a claim, for ARTS only (the page decides who sees it). It loads on its own so a failure
  * never blocks the rest of the claim. `load` must be a stable function and return the messages oldest first.
  */
-export function ClaimConversation({ claimId, load }: { claimId: string; load: (claimId: string) => Promise<ClaimMessage[]> }) {
-  const [messages, setMessages] = useState<ClaimMessage[] | null>(null);
+export function ClaimConversation({ claimId, load }: { claimId: string; load: (claimId: string) => Promise<ConversationMessage[]> }) {
+  const [messages, setMessages] = useState<ConversationMessage[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
