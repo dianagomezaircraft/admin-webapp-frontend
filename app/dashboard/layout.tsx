@@ -20,6 +20,7 @@ import {
 import { useState, useEffect } from 'react';
 import { authService, User } from '@/lib/auth';
 import { loginUrlFor } from '@/lib/returnUrl';
+import { MockModeBanner } from '@/components/MockModeBanner';
 import { canAccessClaims } from '@/lib/claimsAccess';
 
 
@@ -58,6 +59,14 @@ export default function DashboardLayout({
     setUser(authService.getUser());
     setChecked(true);
   }, [router]);
+
+  useEffect(() => {
+    // Airline roles must not stay on a claims URL. The claims layout also blocks the screens.
+    if (!checked || !user) return;
+    if (pathname.startsWith('/dashboard/claims') && !canAccessClaims(user.role)) {
+      router.replace('/dashboard');
+    }
+  }, [checked, user, pathname, router]);
 
   const handleLogout = async () => {
     try {
@@ -232,7 +241,7 @@ export default function DashboardLayout({
           
           <div className="flex-1 lg:flex-none">
             <h1 className="text-xl font-semibold text-gray-900">
-              {navigation.find(item => pathname.startsWith(item.href))?.name || 'Dashboard'}
+              {[...navigation].reverse().find((item) => pathname === item.href || pathname.startsWith(item.href + '/'))?.name || 'Dashboard'}
             </h1>
           </div>
 
@@ -244,6 +253,8 @@ export default function DashboardLayout({
             )}
           </div>
         </header>
+
+        <MockModeBanner />
 
         {/* Page content */}
         <main className="flex-1 overflow-y-auto p-6 lg:p-8">

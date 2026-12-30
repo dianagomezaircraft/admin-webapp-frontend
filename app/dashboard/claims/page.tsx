@@ -8,12 +8,13 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import { Plus, Search, Loader2 } from 'lucide-react';
-import { claimsService, getClaimAirlines, type Claim } from '@/lib/claims';
-import type { Airline } from '@/lib/airlines';
+import { claimsService, type Claim } from '@/lib/claims';
+import { airlinesService, type Airline } from '@/lib/airlines';
 import { authService } from '@/lib/auth';
 import {
   canViewAllClaims,
   debounce,
+  hasClaimFilters,
   normalizeClaimId,
   parseClaimFilters,
   serializeClaimFilters,
@@ -95,7 +96,8 @@ function ClaimsList() {
   useEffect(() => {
     if (!viewAll) return;
     let cancelled = false;
-    getClaimAirlines()
+    airlinesService
+      .getAll()
       .then((list) => !cancelled && setAirlines(list))
       .catch((err: unknown) => {
         console.error('Error loading airlines:', err);
@@ -151,7 +153,7 @@ function ClaimsList() {
   const data = current?.data;
   const error = failedAirlines ? airlinesError?.message : current?.error;
   const loading = !error && !data;
-  const hasFilters = !!(filters.q || filters.type || filters.status || (airlineCode && airlineFound));
+  const hasFilters = hasClaimFilters(filters, !!(airlineCode && airlineFound));
 
   const retry = () => (failedAirlines ? setAirlinesAttempt((n) => n + 1) : setClaimsAttempt((n) => n + 1));
   const clearFilters = () => {

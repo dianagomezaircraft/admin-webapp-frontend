@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CLAIM_SCHEMAS, CLAIM_TYPES, type ClaimType } from './claims.config';
 import {
-  allowedTransitions, buildClaimData, buildClaimNumber, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, canViewAllClaims, INTERNAL_NOTE_MAX, isValidClaimNumber,
+  allowedStatusTransitions, allowedTransitions, buildClaimData, buildClaimNumber, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, canViewAllClaims,
+  formValuesDiffer, INTERNAL_NOTE_MAX, isValidClaimNumber, safeStorageFileName,
   validateAll, validateFile, validateStep, visibleEvents, visibleFields, type Values,
 } from './claims.logic';
 
@@ -126,6 +127,35 @@ describe('permissions', () => {
     expect(canAccessClaim({ role: 'ADMIN', airlineId: 'a' }, { airlineId: 'b' })).toBe(false);
     expect(canAccessClaim({ role: 'SUPER_ADMIN' }, { airlineId: 'b' })).toBe(true);
     expect(canAccessClaim(null, { airlineId: 'b' })).toBe(false);
+    expect(canAccessClaim({ role: 'ADMIN', airlineId: 'a' }, { airline: { id: 'a' } })).toBe(true);
+    expect(canAccessClaim({ role: 'ADMIN', airlineId: 'a' }, { airline: { id: 'b' } })).toBe(false);
+  });
+});
+
+describe('allowedStatusTransitions', () => {
+  it('follows the swagger graph and stops at closed', () => {
+    expect(allowedStatusTransitions('open')).toEqual(['inReview']);
+    expect(allowedStatusTransitions('inReview')).toEqual(['awaitingYou', 'settled', 'closed']);
+    expect(allowedStatusTransitions('awaitingYou')).toEqual(['inReview', 'settled', 'closed']);
+    expect(allowedStatusTransitions('settled')).toEqual(['closed']);
+    expect(allowedStatusTransitions('closed')).toEqual([]);
+    expect(allowedStatusTransitions('nope')).toEqual([]);
+  });
+});
+
+describe('formValuesDiffer', () => {
+  it('ignores trim-only changes and notices real edits', () => {
+    expect(formValuesDiffer({ email: ' a@b.co ' }, { email: 'a@b.co' })).toBe(false);
+    expect(formValuesDiffer({ email: 'a@b.co', phone: '1' }, { email: 'a@b.co' })).toBe(true);
+  });
+});
+
+describe('safeStorageFileName', () => {
+  it('keeps a normal name and drops path traversal', () => {
+    expect(safeStorageFileName('winglet.jpg')).toBe('winglet.jpg');
+    expect(safeStorageFileName('../../secret')).toBe('secret');
+    expect(safeStorageFileName('..')).toBe('file');
+    expect(safeStorageFileName('a..b.png')).toBe('a.b.png');
   });
 });
 
@@ -167,11 +197,16 @@ describe('internal status notes', () => {
   });
 
   it('rejects empty, unchanged, not-allowed status and an over-long note', () => {
+    expect(INTERNAL_NOTE_MAX).toBe(2000); // backend maxLength
     expect(buildStatusUpdate('open', '', 'x')).toEqual({ ok: false, error: 'Select a status' });
     expect(buildStatusUpdate('open', 'open', 'x').ok).toBe(false);
     expect(buildStatusUpdate('open', 'closed', 'x')).toEqual({ ok: false, error: 'This status change is not allowed' });
     expect(buildStatusUpdate('inReview', 'closed', 'x'.repeat(INTERNAL_NOTE_MAX + 1)).ok).toBe(false);
     expect(buildStatusUpdate('inReview', 'closed', 'x'.repeat(INTERNAL_NOTE_MAX)).ok).toBe(true);
+  });
+
+  it('rejects a transition the backend does not allow', () => {
+    expect(buildStatusUpdate('open', 'closed', '')).toEqual({ ok: false, error: 'This status change is not allowed' });
   });
 });
 

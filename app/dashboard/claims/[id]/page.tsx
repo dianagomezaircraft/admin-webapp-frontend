@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { notFound, useParams } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, ArrowLeft, Loader2, Lock, X } from 'lucide-react';
@@ -12,7 +12,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { ClaimHistory } from '@/components/claims/ClaimHistory';
 import { claimsService, StatusConflictError, type Claim } from '@/lib/claims';
 import { authService } from '@/lib/auth';
-import { allowedTransitions, buildHistory, buildStatusUpdate, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
+import { allowedTransitions, buildHistory, buildStatusUpdate, canAccessClaim, canChangeClaimStatus, claimFormRows, INTERNAL_NOTE_MAX, statusLabel, visibleEvents } from '@/lib/claims.logic';
 import { CLAIM_DETAIL_FIELDS, CLAIM_TYPES } from '@/lib/claims.config';
 import { ClaimAttachments } from '@/components/claims/ClaimAttachments';
 
@@ -52,15 +52,20 @@ function StatusConfirmModal({ number, from, to, note, onNoteChange, saving, erro
                 id="internal-note"
                 className="bg-white"
                 value={note}
-                maxLength={INTERNAL_NOTE_MAX}
                 disabled={saving}
                 placeholder="Only visible to ARTS"
+                aria-describedby="internal-note-help"
                 onChange={(e) => onNoteChange(e.target.value)}
               />
-              <p className="mt-1 text-xs text-yellow-800">
-                Never shown to the client: not in the app and not in their claim queries.
-                {note.trim() && ' This status change will only appear in the ARTS history.'}
-              </p>
+              <div className="mt-1 flex justify-between gap-3 text-xs text-yellow-800">
+                <p id="internal-note-help">
+                  <strong>Only visible to ARTS.</strong> The client sees the new status, never this note (not in the app, not in the API).
+                </p>
+                {/* No maxLength on purpose: the browser would cut a long paste silently. Over the limit is flagged and blocked on confirm. */}
+                <span className={`shrink-0 tabular-nums ${note.length > INTERNAL_NOTE_MAX ? 'text-red-700 font-semibold' : ''}`}>
+                  {note.length} / {INTERNAL_NOTE_MAX}
+                </span>
+              </div>
             </div>
             {error && (
               <div role="alert" className="flex items-start space-x-2 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded text-sm">
@@ -90,6 +95,7 @@ export default function ClaimDetailPage() {
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false); // blocks a second click before React re-renders the disabled button
   const [statusError, setStatusError] = useState<string | null>(null);
   const [refreshWarning, setRefreshWarning] = useState(false);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
@@ -101,13 +107,14 @@ export default function ClaimDetailPage() {
   }, []);
 
   const confirmStatus = async () => {
-    if (saving || !pendingStatus || !claim) return; // no double submit
+    if (inFlight.current || !pendingStatus || !claim) return; // no double submit
     // A typed note is always sent as internal (ARTS only); without one the change is a normal event.
     const update = buildStatusUpdate(claim.status, pendingStatus, note);
     if (!update.ok) {
       setStatusError(update.error);
       return;
     }
+    inFlight.current = true;
     setSaving(true);
     setStatusError(null);
     setConflictNotice(null);
@@ -125,13 +132,15 @@ export default function ClaimDetailPage() {
         const real = err.currentStatus;
         if (real) setClaim((c) => (c ? { ...c, status: real } : c)); // correct even if the reload below fails
         try {
-          setClaim(await claimsService.getById(id));
+          const fresh = await claimsService.getById(id);
+          if (fresh) setClaim(fresh);
         } catch {
           setConflictNotice((n) => `${n} We couldn't refresh the History: reload to see it.`);
         }
       } else {
         setStatusError("We couldn't update the status. Please try again.");
       }
+      inFlight.current = false;
       setSaving(false);
       return;
     }
@@ -142,6 +151,7 @@ export default function ClaimDetailPage() {
     } catch {
       setRefreshWarning(true);
     }
+    inFlight.current = false;
     setSaving(false);
     closeModal();
   };
@@ -171,8 +181,9 @@ export default function ClaimDetailPage() {
     </Link>
   );
 
-  // GET returned 404/403: real 404 page (not-found.tsx next to this page).
-  if (!error && !claim) notFound();
+  // GET returned 404/403, or the claim belongs to another airline: real 404 page.
+  const foreign = !!claim && !!user && !!claim.airline?.id && !canAccessClaim(user, claim);
+  if (!error && (!claim || foreign)) notFound();
 
   if (error || !claim) {
     return (
@@ -180,7 +191,7 @@ export default function ClaimDetailPage() {
         {back}
         <Card className="border-red-200 bg-red-50">
           <CardContent className="p-6">
-            <p className="text-red-800">{error}</p>
+            <p className="text-red-800">{error ?? 'Claim not found'}</p>
           </CardContent>
         </Card>
       </div>
@@ -200,7 +211,7 @@ export default function ClaimDetailPage() {
   ].filter((r) => r.value !== null && r.value !== undefined && r.value !== '');
 
   // Internal notes are for ARTS only; the backend also strips them for airline users.
-  const events = buildHistory(visibleEvents(claim.events, user));
+  const events = buildHistory(visibleEvents(claim.events ?? [], user));
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -220,7 +231,7 @@ export default function ClaimDetailPage() {
               value={claim.status}
               disabled={saving}
               onChange={(e) => e.target.value !== claim.status && setPendingStatus(e.target.value)}
-              className="px-3 py-1.5 border border-gray-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="px-3 py-1.5 border border-gray-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50"
             >
               <option value={claim.status}>{st.label}</option>
               {allowedTransitions(claim.status).map((sid) => <option key={sid} value={sid}>{statusLabel(sid).label}</option>)}
@@ -257,7 +268,7 @@ export default function ClaimDetailPage() {
         </CardContent>
       </Card>
 
-      <ClaimAttachments attachments={claim.attachments} getUrl={(attachmentId) => claimsService.getAttachmentUrl(claim.id, attachmentId)} />
+      <ClaimAttachments attachments={claim.attachments ?? []} getUrl={(attachmentId) => claimsService.getAttachmentUrl(claim.id, attachmentId)} />
 
       <ClaimHistory events={events} />
 

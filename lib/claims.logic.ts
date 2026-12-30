@@ -16,6 +16,15 @@ import {
 export type Values = Record<string, string>;
 export type Errors = Record<string, string>;
 
+/** True when the user changed a field relative to the prefilled baseline (trimmed). */
+export function formValuesDiffer(values: Values, baseline: Values): boolean {
+  const keys = new Set([...Object.keys(values), ...Object.keys(baseline)]);
+  for (const key of keys) {
+    if ((values[key] ?? '').trim() !== (baseline[key] ?? '').trim()) return true;
+  }
+  return false;
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^\+\d[\d\s-]{6,17}$/;
 
@@ -86,6 +95,16 @@ export function buildClaimData(type: ClaimType, values: Values): Record<string, 
 
 // ---------------------------------------------------------------- attachments
 
+/**
+ * Basename safe to embed in a Storage path. Drops directories and `..` so a name like
+ * `../../secret` cannot escape `<requestId>/<fieldKey>/`.
+ */
+export function safeStorageFileName(name: string): string {
+  const base = name.split(/[/\\]/).pop() ?? '';
+  const cleaned = base.replace(/[^\w.-]/g, '_').replace(/\.{2,}/g, '.').replace(/^\.+/, '');
+  return cleaned || 'file';
+}
+
 /** Returns an error message, or null if the file may be added to `key` given `currentCount` already attached. */
 export function validateFile(file: { name: string; type: string; size: number }, key: 'photos' | 'other_files', currentCount: number): string | null {
   const lim = ATTACHMENT_LIMITS[key];
@@ -114,9 +133,18 @@ type ClaimUser = { role?: string; airlineId?: string | null } | null | undefined
 
 export const canViewAllClaims = (user: ClaimUser) => !!user?.role && CLAIMS_VIEW_ALL_ROLES.includes(user.role);
 
-/** UI-side mirror of the backend rule (the backend is the real enforcement). */
-export const canAccessClaim = (user: ClaimUser, claim: { airlineId: string }) =>
-  canViewAllClaims(user) || (!!user?.airlineId && user.airlineId === claim.airlineId);
+/** UI-side mirror of the backend rule (the backend is the real enforcement). Accepts `airlineId` or `airline.id`. */
+export const canAccessClaim = (
+  user: ClaimUser,
+  claim: { airlineId?: string | null; airline?: { id: string } | null },
+) => {
+  if (canViewAllClaims(user)) return true;
+  const airlineId = claim.airlineId ?? claim.airline?.id;
+  return !!user?.airlineId && !!airlineId && user.airlineId === airlineId;
+};
+
+/** Next statuses the Swagger allows from `from`. Empty when the claim cannot move. */
+export const allowedStatusTransitions = (from: string): string[] => [...(CLAIM_TRANSITIONS[from] ?? [])];
 
 /** Only ARTS (backend: SUPER_ADMIN) may change a claim's status. */
 export const canChangeClaimStatus = canViewAllClaims;
@@ -128,16 +156,20 @@ export const canChangeClaimStatus = canViewAllClaims;
 export const visibleEvents = <E extends { internal: boolean }>(events: E[], user: ClaimUser): E[] =>
   canViewAllClaims(user) ? events : events.filter((e) => !e.internal);
 
+/** Agreed with backend: `ClaimStatusUpdate.note` maxLength. */
 export const INTERNAL_NOTE_MAX = 2000;
 
-export const allowedTransitions = (status: string): readonly string[] => CLAIM_TRANSITIONS[status] ?? [];
+/** PATCH /claims/:id/status body. `expectedStatus` = the status last read (backend answers 409 if it changed). */
+export interface StatusUpdateBody { status: string; expectedStatus: string; note: string | null }
+
+export const allowedTransitions = (status: string): readonly string[] => allowedStatusTransitions(status);
 
 /**
  * Builds the PATCH /claims/:id/status body. `expectedStatus` is the status we last read: the backend
  * answers 409 if someone else changed it. The note is always internal (never shown to the client).
  */
 export function buildStatusUpdate(currentStatus: string, status: string, note: string):
-  { ok: true; body: { status: string; expectedStatus: string; note: string | null } } | { ok: false; error: string } {
+  { ok: true; body: StatusUpdateBody } | { ok: false; error: string } {
   if (!status) return { ok: false, error: 'Select a status' };
   if (status === currentStatus) return { ok: false, error: 'Select a status different from the current one' };
   if (!allowedTransitions(currentStatus).includes(status)) return { ok: false, error: 'This status change is not allowed' };
@@ -214,6 +246,11 @@ export interface ClaimFilters {
   /** Incident-date range, YYYY-MM-DD, inclusive. Sent to the API as dateFrom/dateTo. */
   from?: string;
   to?: string;
+}
+
+/** Date range counts. `airlineApplied` is true only when the airline code resolved to an id. */
+export function hasClaimFilters(f: ClaimFilters, airlineApplied = false): boolean {
+  return !!(f.q || f.type || f.status || f.from || f.to || airlineApplied);
 }
 
 /** Query params of GET /claims (backend Swagger). `type` uses the backend id (`majorLoss`). */

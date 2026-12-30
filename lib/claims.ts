@@ -2,17 +2,9 @@
 import { fetchWithAuth } from './auth';
 import { supabase } from './supabase';
 import { BACKEND_TYPE_ALIASES, CLAIM_ATTACHMENTS_BUCKET, type ClaimType } from './claims.config';
-import type { ListClaimsParams, ListClaimsResponse } from './claims.logic';
-import { airlinesService, type Airline } from './airlines';
-import { CLAIMS_MOCK, MOCK_AIRLINES, mockClaimsFetch } from './claims.mock';
+import { safeStorageFileName, type ListClaimsParams, type ListClaimsResponse, type StatusUpdateBody } from './claims.logic';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
-
-// Demo mode answers from lib/claims.mock.ts instead of the backend.
-const request = (url: string, options?: RequestInit) => (CLAIMS_MOCK ? mockClaimsFetch(url, options) : fetchWithAuth(url, options));
-
-/** Airlines shown on the claims screens. */
-export const getClaimAirlines = (): Promise<Airline[]> => (CLAIMS_MOCK ? Promise.resolve(MOCK_AIRLINES) : airlinesService.getAll());
 
 // Attachment payload we send when creating (our own upload to Storage).
 export interface ClaimAttachment {
@@ -59,21 +51,52 @@ export class StatusConflictError extends Error {
 
 async function fail(response: Response, fallback: string): Promise<never> {
   const error = await response.json().catch(() => ({}));
-  throw new Error(error.message || fallback);
+  // The backend sends `{ success: false, error }`; `message` is kept for other error shapes.
+  throw new Error((typeof error.error === 'string' && error.error) || error.message || fallback);
+}
+
+function conflictStatus(body: { currentStatus?: unknown; data?: { currentStatus?: unknown; status?: unknown } } | null): string | null {
+  const candidates = [body?.currentStatus, body?.data?.currentStatus, body?.data?.status];
+  const found = candidates.find((v) => typeof v === 'string');
+  return typeof found === 'string' ? found : null;
 }
 
 // Backend sends 'majorLoss'; the rest of the module uses 'major_loss'.
-const normalize = (c: Claim): Claim => ({ ...c, type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type });
+/**
+ * History reads `status`, `note`, `internal` and `actor`. The backend may send those as
+ * `toStatus`, `internalNote.body` and `createdByUser`. An existing `note` wins over the internal note.
+ */
+type BackendEvent = ClaimEvent & {
+  toStatus?: string | null;
+  internalNote?: { body?: unknown } | null;
+  createdByUser?: { firstName?: string; lastName?: string; email?: string } | null;
+};
+const normalizeEvent = (e: BackendEvent): ClaimEvent => {
+  const { internalNote, ...event } = e;
+  const body = typeof internalNote?.body === 'string' && internalNote.body ? internalNote.body : null;
+  return {
+    ...event,
+    status: event.status ?? e.toStatus ?? null,
+    note: event.note ?? body,
+    internal: Boolean(event.internal) || body !== null,
+    actor: event.actor ?? e.createdByUser ?? null,
+  };
+};
+const normalize = (c: Claim): Claim => ({
+  ...c,
+  type: BACKEND_TYPE_ALIASES[c.type as string] ?? c.type,
+  events: (c.events ?? []).map((event) => normalizeEvent(event as BackendEvent)),
+});
 
 export const claimsService = {
   /**
    * GET /claims (backend Swagger): server-side filters + paging. Airline users only get their airline;
-   * `airlineId` is honoured for SUPER_ADMIN only. Date range is not supported by the backend yet.
+   * `airlineId` is honoured for SUPER_ADMIN only. `dateFrom`/`dateTo` filter the incident date.
    */
   async list(params: ListClaimsParams, signal?: AbortSignal): Promise<ListClaimsResponse<Claim>> {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
-    const response = await request(`${API_URL}/claims?${qs}`, { signal });
+    const response = await fetchWithAuth(`${API_URL}/claims?${qs}`, { signal });
     if (!response.ok) await fail(response, 'Failed to fetch claims');
     const body = (await response.json()) as ListClaimsResponse<Claim>;
     return { ...body, data: body.data.map(normalize) };
@@ -81,7 +104,7 @@ export const claimsService = {
 
   /** GET /claims/:id. Server-scoped: a claim of another airline comes back as 403/404, which we treat as "not found". */
   async getById(id: string): Promise<Claim | null> {
-    const response = await request(`${API_URL}/claims/${encodeURIComponent(id)}`);
+    const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}`);
     if (response.status === 404 || response.status === 403) return null;
     if (!response.ok) await fail(response, 'Failed to fetch claim');
     return normalize((await response.json()).data);
@@ -92,14 +115,15 @@ export const claimsService = {
    * `expectedStatus` must be the status we last read: otherwise the backend answers 409 with the real `currentStatus`
    * (thrown here as StatusConflictError). The note is always internal. Returns the saved status, or null if the response has none.
    */
-  async updateStatus(id: string, body: { status: string; expectedStatus: string; note: string | null }): Promise<string | null> {
-    const response = await request(`${API_URL}/claims/${encodeURIComponent(id)}/status`, {
+  async updateStatus(id: string, body: StatusUpdateBody): Promise<string | null> {
+    const response = await fetchWithAuth(`${API_URL}/claims/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     });
     if (response.status === 409) {
       const err = await response.json().catch(() => ({}));
-      throw new StatusConflictError(err.message || 'The claim status was changed by someone else', err.currentStatus ?? err.data?.currentStatus ?? null);
+      const message = typeof err.message === 'string' && err.message ? err.message : 'The claim status was changed by someone else';
+      throw new StatusConflictError(message, conflictStatus(err));
     }
     if (!response.ok) await fail(response, 'Failed to update claim status');
     const json = await response.json().catch(() => null);
@@ -112,7 +136,7 @@ export const claimsService = {
    * Swagger, so `data.url`, `data.signedUrl` and top-level `url` are accepted (confirm against the backend).
    */
   async getAttachmentUrl(claimId: string, attachmentId: string): Promise<string> {
-    const response = await request(
+    const response = await fetchWithAuth(
       `${API_URL}/claims/${encodeURIComponent(claimId)}/attachments/${encodeURIComponent(attachmentId)}/url`,
     );
     if (!response.ok) await fail(response, 'Failed to get download link');
@@ -129,7 +153,7 @@ export const claimsService = {
     payload: { type: ClaimType; data: Record<string, string | number>; attachments: ClaimAttachment[] },
     idempotencyKey: string,
   ): Promise<Claim> {
-    const response = await request(`${API_URL}/claims`, {
+    const response = await fetchWithAuth(`${API_URL}/claims`, {
       method: 'POST',
       headers: { 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify(payload),
@@ -149,15 +173,11 @@ export const claimsService = {
     onProgress?: (done: number, total: number) => void,
   ): Promise<ClaimAttachment[]> {
     const jobs = (Object.entries(files) as ['photos' | 'other_files', File[]][]).flatMap(([fieldKey, list]) =>
-      list.map((file, i) => ({ fieldKey, file, path: `${requestId}/${fieldKey}/${i}-${file.name.replace(/[^\w.-]/g, '_')}` })),
+      list.map((file, i) => ({ fieldKey, file, path: `${requestId}/${fieldKey}/${i}-${safeStorageFileName(file.name)}` })),
     );
     const uploaded: string[] = [];
     const result: ClaimAttachment[] = [];
     onProgress?.(0, jobs.length);
-    if (CLAIMS_MOCK) {
-      // Demo mode: keep only the file details, nothing is uploaded.
-      return jobs.map(({ fieldKey, file, path }) => ({ fieldKey, fileName: file.name, contentType: file.type, size: file.size, storagePath: path, uploadedAt: new Date().toISOString() }));
-    }
     try {
       for (const { fieldKey, file, path } of jobs) {
         const { error } = await supabase.storage.from(CLAIM_ATTACHMENTS_BUCKET).upload(path, file, { upsert: true, contentType: file.type || undefined });

@@ -9,44 +9,51 @@ const { claimsService, StatusConflictError } = await import('./claims');
 afterEach(() => fetchWithAuth.mockReset());
 
 describe('claimsService.updateStatus', () => {
-  const normal = { status: 'closed', expectedStatus: 'inReview', note: null };
+  const body = { status: 'closed', expectedStatus: 'inReview', note: null };
 
-  it('PATCHes /claims/:id/status with { status, expectedStatus, note }', async () => {
+  it('PATCHes /claims/:id/status with exactly { status, expectedStatus, note }', async () => {
     fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ data: { status: 'closed' } }) });
-    expect(await claimsService.updateStatus('abc', normal)).toBe('closed');
+    expect(await claimsService.updateStatus('abc', body)).toBe('closed');
     const [url, opts] = fetchWithAuth.mock.calls[0];
     expect(url).toMatch(/\/claims\/abc\/status$/);
     expect(opts.method).toBe('PATCH');
-    expect(JSON.parse(opts.body)).toEqual(normal);
+    expect(JSON.parse(opts.body)).toEqual(body);
+  });
+
+  it('sends the note in the same request as the status (atomic)', async () => {
+    fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ data: { status: 'closed' } }) });
+    await claimsService.updateStatus('abc', { ...body, note: 'check engine logs' });
+    expect(fetchWithAuth).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchWithAuth.mock.calls[0][1].body).note).toBe('check engine logs');
   });
 
   it('returns null when the response has no claim', async () => {
     fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
-    expect(await claimsService.updateStatus('abc', normal)).toBeNull();
+    expect(await claimsService.updateStatus('abc', body)).toBeNull();
   });
 
   it('throws the server message on error', async () => {
-    fetchWithAuth.mockResolvedValue({ ok: false, json: async () => ({ message: 'Forbidden' }) });
-    await expect(claimsService.updateStatus('abc', normal)).rejects.toThrow('Forbidden');
+    fetchWithAuth.mockResolvedValue({ ok: false, status: 403, json: async () => ({ error: 'Forbidden' }) });
+    await expect(claimsService.updateStatus('abc', body)).rejects.toThrow('Forbidden');
   });
 
   it('409 throws StatusConflictError carrying the real currentStatus', async () => {
     fetchWithAuth.mockResolvedValue({ ok: false, status: 409, json: async () => ({ message: 'Conflict', currentStatus: 'settled' }) });
-    const err = await claimsService.updateStatus('abc', normal).catch((e) => e);
+    const err = await claimsService.updateStatus('abc', body).catch((e) => e);
     expect(err).toBeInstanceOf(StatusConflictError);
     expect(err.currentStatus).toBe('settled');
   });
 
   it('409 with an unreadable body still throws StatusConflictError (currentStatus null)', async () => {
     fetchWithAuth.mockResolvedValue({ ok: false, status: 409, json: async () => { throw new Error('no json'); } });
-    const err = await claimsService.updateStatus('abc', normal).catch((e) => e);
+    const err = await claimsService.updateStatus('abc', body).catch((e) => e);
     expect(err).toBeInstanceOf(StatusConflictError);
     expect(err.currentStatus).toBeNull();
   });
 
   it('a 500 is a plain Error, not a conflict', async () => {
     fetchWithAuth.mockResolvedValue({ ok: false, status: 500, json: async () => ({ message: 'Boom' }) });
-    const err = await claimsService.updateStatus('abc', normal).catch((e) => e);
+    const err = await claimsService.updateStatus('abc', body).catch((e) => e);
     expect(err).not.toBeInstanceOf(StatusConflictError);
     expect(err.message).toBe('Boom');
   });
@@ -90,5 +97,60 @@ describe('claimsService.getAttachmentUrl', () => {
   it('throws the server message on error', async () => {
     fetchWithAuth.mockResolvedValue({ ok: false, json: async () => ({ message: 'Expired' }) });
     await expect(claimsService.getAttachmentUrl('c', 'a')).rejects.toThrow('Expired');
+  });
+});
+
+describe('backend error format', () => {
+  it('shows the backend "error" field (the real API uses it instead of "message")', async () => {
+    fetchWithAuth.mockResolvedValue({ ok: false, json: async () => ({ success: false, error: 'Claims module is disabled' }) });
+    await expect(claimsService.getById('abc')).rejects.toThrow('Claims module is disabled');
+  });
+});
+
+describe('internal note shape returned by the real backend (events[].internalNote.body)', () => {
+  const claimWith = (events: unknown[]) => ({ ok: true, status: 200, json: async () => ({ data: { id: 'c1', type: 'incident', events } }) });
+
+  it('getById exposes internalNote.body as the event note, marked internal', async () => {
+    fetchWithAuth.mockResolvedValue(claimWith([
+      { id: 'e1', status: 'awaitingYou', title: '', createdAt: '2026-12-18T13:40:00Z', internalNote: { body: 'NOTA-04 contexto interno' } },
+    ]));
+    const claim = await claimsService.getById('c1');
+    expect(claim?.events[0]).toMatchObject({ note: 'NOTA-04 contexto interno', internal: true });
+  });
+
+  it('keeps events without a note as they are, and an existing note field wins', async () => {
+    fetchWithAuth.mockResolvedValue(claimWith([
+      { id: 'e1', status: 'open', title: 'Claim received', createdAt: '2026-12-18T10:00:00Z', internalNote: null },
+      { id: 'e2', status: 'inReview', title: '', createdAt: '2026-12-18T11:00:00Z', note: 'legacy', internal: true },
+    ]));
+    const claim = await claimsService.getById('c1');
+    expect(claim?.events[0]).toMatchObject({ note: null, internal: false });
+    expect(claim?.events[1]).toMatchObject({ note: 'legacy', internal: true });
+  });
+
+  it('list normalizes events the same way', async () => {
+    fetchWithAuth.mockResolvedValue({ ok: true, json: async () => ({ data: [{ id: 'c1', type: 'incident', events: [{ id: 'e1', status: 'settled', title: '', createdAt: 'x', internalNote: { body: 'n' } }] }] }) });
+    const { data } = await claimsService.list({ page: 1, pageSize: 20 });
+    expect(data[0].events[0]).toMatchObject({ note: 'n', internal: true });
+  });
+});
+
+describe('claimsService.updateStatus swagger errors', () => {
+  const body = { status: 'inReview', expectedStatus: 'open', note: null };
+
+  it('reads the swagger error string', async () => {
+    fetchWithAuth.mockResolvedValue({ ok: false, status: 400, json: async () => ({ error: 'Validation failed' }) });
+    await expect(claimsService.updateStatus('abc', body)).rejects.toThrow('Validation failed');
+  });
+
+  it('reads currentStatus from a nested 409 body', async () => {
+    fetchWithAuth.mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: 'Conflict', data: { currentStatus: 'inReview' } }),
+    });
+    const err = await claimsService.updateStatus('abc', body).catch((e) => e);
+    expect(err).toBeInstanceOf(StatusConflictError);
+    expect(err.currentStatus).toBe('inReview');
   });
 });
